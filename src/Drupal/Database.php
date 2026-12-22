@@ -15,6 +15,16 @@ use ActiveDrupal\Host\Shell;
  */
 class Database
 {
+    /**
+     * Shell lines that set $dump and the options this dump program needs.
+     *
+     * The dump program of MySQL 8 asks the server for column statistics, which
+     * MariaDB does not have; the option that turns the question off is unknown
+     * to the program of MariaDB, so it is given only where it exists.
+     */
+    private const FIND_DUMP_PROGRAM = 'dump="$(command -v mariadb-dump || command -v mysqldump)"; extra=(); '
+        . 'case "$("$dump" --help 2>/dev/null || true)" in *--column-statistics*) extra+=(--column-statistics=0);; esac; ';
+
     /** Tables whose content is not worth keeping in a dump; only their structure is saved. */
     public const DEFAULT_STRUCTURE_ONLY = ['cache', 'cache_*', 'cachetags', 'sessions', 'watchdog', 'flood', 'semaphore', 'search_index', 'search_dataset', 'search_total', 'queue'];
 
@@ -136,10 +146,10 @@ class Database
         try {
             $common = '--single-transaction --quick --no-tablespaces --skip-dump-date --default-character-set=utf8mb4';
             // $1 option file, $2 database, $3 target, $4... tables dumped without rows.
-            $script = 'set -euo pipefail; defaults="$1"; database="$2"; target="$3"; shift 3; dump="$(command -v mariadb-dump || command -v mysqldump)"; '
+            $script = 'set -euo pipefail; defaults="$1"; database="$2"; target="$3"; shift 3; ' . self::FIND_DUMP_PROGRAM
                 . '{ ignore=(); for table in "$@"; do ignore+=("--ignore-table=$database.$table"); done; '
-                . 'if [ "$#" -gt 0 ]; then "$dump" --defaults-extra-file="$defaults" ' . $common . ' --no-data "$database" "$@"; fi; '
-                . '"$dump" --defaults-extra-file="$defaults" ' . $common . ' "${ignore[@]}" "$database"; } | gzip -c > "$target"';
+                . 'if [ "$#" -gt 0 ]; then "$dump" --defaults-extra-file="$defaults" ' . $common . ' "${extra[@]}" --no-data "$database" "$@"; fi; '
+                . '"$dump" --defaults-extra-file="$defaults" ' . $common . ' "${extra[@]}" "${ignore[@]}" "$database"; } | gzip -c > "$target"';
             $previousMask = umask(0077);
             try {
                 $this->shell->mustRun(array_merge(['bash', '-c', $script, 'dump', $defaults, (string) $db['name'], $temporary], $skipData), null, [], null, 3600.0);
@@ -208,7 +218,7 @@ class Database
     public function dumpCommand(array $db): array
     {
         $defaults = $this->writeDefaultsFile($db);
-        $script = 'dump="$(command -v mariadb-dump || command -v mysqldump)"; exec "$dump" --defaults-extra-file="$1" --single-transaction --quick --no-tablespaces --skip-dump-date --default-character-set=utf8mb4 "$2"';
+        $script = self::FIND_DUMP_PROGRAM . 'exec "$dump" --defaults-extra-file="$1" --single-transaction --quick --no-tablespaces --skip-dump-date --default-character-set=utf8mb4 "${extra[@]}" "$2"';
 
         return [
             'command' => ['bash', '-c', $script, 'dump', $defaults, (string) $db['name']],

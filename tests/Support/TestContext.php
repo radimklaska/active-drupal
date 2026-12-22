@@ -7,6 +7,7 @@ namespace ActiveDrupal\Tests\Support;
 use ActiveDrupal\Config\ProjectConfig;
 use ActiveDrupal\Context;
 use ActiveDrupal\Drupal\Database;
+use ActiveDrupal\Host\DatabasePool;
 use ActiveDrupal\Drupal\Drush;
 use ActiveDrupal\Host\Shell;
 use ActiveDrupal\Service\SmokeTest;
@@ -44,6 +45,12 @@ final class TestContext extends Context
     public function smokeTest(): SmokeTest
     {
         return $this->fakeSmokeTest;
+    }
+
+    public function databasePool(): DatabasePool
+    {
+        // Tests never wait long for a lock that is held on purpose.
+        return new DatabasePool($this->layout(), 1);
     }
 
     public function drush(ProjectConfig $config): Drush

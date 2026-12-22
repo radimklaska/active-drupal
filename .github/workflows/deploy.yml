@@ -182,4 +182,7 @@ jobs:
           ACTIVE24_API_SECRET: ${{ secrets.ACTIVE24_API_SECRET }}
           ACTIVE24_HOSTING_ID: ${{ secrets.ACTIVE24_HOSTING_ID }}
           PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+          # What this run may deploy, and where: taken from the caller, not from the build.
+          EXPECTED_ENVIRONMENT: ${{ inputs.environment }}
+          EXPECTED_COMMIT: ${{ inputs.ref == '' && github.event.pull_request.head.sha || '' }}
         run: toolkit/scripts/runner-deploy.sh "$RUNNER_TEMP/artifact/release-plan.json" "$RUNNER_TEMP/release"

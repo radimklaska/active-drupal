@@ -8,6 +8,7 @@ use ActiveDrupal\Config\ProjectConfig;
 use ActiveDrupal\Context;
 use ActiveDrupal\Host\EnvFile;
 use ActiveDrupal\Host\Lock;
+use ActiveDrupal\Host\ShellException;
 use ActiveDrupal\Host\ShellResult;
 use ActiveDrupal\Host\State;
 
@@ -17,6 +18,9 @@ use ActiveDrupal\Host\State;
  */
 final class BackupManager
 {
+    /** How long the question "is there a repository?" may take. */
+    private const REPOSITORY_CHECK_SECONDS = 60.0;
+
     private const KINDS = ['db', 'files'];
 
     public function __construct(private readonly Context $context)
@@ -342,7 +346,9 @@ final class BackupManager
      */
     private function ensureRepository(array $repository, ?array $like = null): void
     {
-        if ($this->restic(['cat', 'config', '--quiet'], $repository, null, false)->successful()) {
+        // Storage that has no such bucket yet may keep the backup tool retrying for
+        // many minutes, so the question gets a time limit of its own.
+        if ($this->restic(['cat', 'config', '--quiet'], $repository, null, false, self::REPOSITORY_CHECK_SECONDS)->successful()) {
             return;
         }
         $arguments = ['init', '--quiet'];
@@ -351,7 +357,15 @@ final class BackupManager
             $arguments[] = '--copy-chunker-params';
             $env += $this->fromRepository($like);
         }
-        $this->restic($arguments, $env);
+        try {
+            $this->restic($arguments, $env, null, true, 300.0);
+        } catch (ShellException $e) {
+            throw new \RuntimeException(
+                "The backup repository could not be opened or created. Check that the storage (for example the bucket) exists and that the stored credentials may use it.\n" . $e->getMessage(),
+                0,
+                $e,
+            );
+        }
     }
 
     /**
@@ -368,7 +382,7 @@ final class BackupManager
      * @param list<string> $arguments
      * @param array<string, string> $repository
      */
-    private function restic(array $arguments, array $repository, ?string $cwd = null, bool $must = true): ShellResult
+    private function restic(array $arguments, array $repository, ?string $cwd = null, bool $must = true, float $timeout = 7200.0): ShellResult
     {
         $binary = $this->context->layout()->resticBinary();
         if (!is_executable($binary)) {
@@ -378,8 +392,8 @@ final class BackupManager
         $shell = $this->context->shell();
 
         return $must
-            ? $shell->mustRun($command, $cwd, $this->resticEnvironment($repository), null, 7200.0)
-            : $shell->run($command, $cwd, $this->resticEnvironment($repository), null, 7200.0);
+            ? $shell->mustRun($command, $cwd, $this->resticEnvironment($repository), null, $timeout)
+            : $shell->run($command, $cwd, $this->resticEnvironment($repository), null, $timeout);
     }
 
     private function rotate(string $directory, string $prefix, int $keep): void

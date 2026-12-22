@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace ActiveDrupal\Command;
 
-use ActiveDrupal\Host\DatabasePool;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Helper\Table;
 use Symfony\Component\Console\Input\InputInterface;
@@ -15,7 +14,7 @@ final class DatabaseListCommand extends BaseCommand
 {
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $pool = new DatabasePool($this->context($output)->layout());
+        $pool = $this->context($output)->databasePool();
         $usage = $pool->usage();
         $table = new Table($output);
         $table->setHeaders(['Database', 'Kind', 'Host', 'Used by']);

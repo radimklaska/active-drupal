@@ -6,7 +6,6 @@ namespace ActiveDrupal\Command;
 
 use ActiveDrupal\Config\Environment;
 use ActiveDrupal\Config\EnvironmentName;
-use ActiveDrupal\Host\DatabasePool;
 use ActiveDrupal\Service\DeployFailedException;
 use ActiveDrupal\Service\EnvironmentManager;
 use ActiveDrupal\Service\HostSetup;
@@ -52,7 +51,7 @@ final class DeployCommand extends BaseCommand
         // The scratch database, used to sanitize copies of production, is set up along the way.
         $environments = new EnvironmentManager($context);
         $scratch = $config->environment(EnvironmentName::SCRATCH);
-        if (!$environments->exists($scratch->name) && (is_array($settings['scratch'] ?? null) || (new DatabasePool($context->layout()))->get($scratch->databaseName) !== null)) {
+        if (!$environments->exists($scratch->name) && (is_array($settings['scratch'] ?? null) || $context->databasePool()->get($scratch->databaseName) !== null)) {
             if ($environments->ensure($config, $scratch, is_array($settings['scratch'] ?? null) ? $settings['scratch'] : [])) {
                 $context->info('Created the scratch environment.');
             }

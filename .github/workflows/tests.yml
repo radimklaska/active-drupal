@@ -49,13 +49,16 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Start S3-compatible storage for the off-site backup test
+        env:
+          # rclone 1.76.1
+          STORAGE_IMAGE: rclone/rclone@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
         run: |
           set -euo pipefail
-          docker run --detach --name storage --publish 127.0.0.1:9000:9000 \
-            --env MINIO_ROOT_USER=test-access-key --env MINIO_ROOT_PASSWORD=test-secret-key-0123456789 \
-            minio/minio:latest server /data
-          for attempt in $(seq 1 30); do
-            if curl --silent --fail http://127.0.0.1:9000/minio/health/ready > /dev/null; then exit 0; fi
+          docker run --detach --name storage --publish 127.0.0.1:9000:9000 "$STORAGE_IMAGE" \
+            serve s3 --addr :9000 --auth-key test-access-key,test-secret-key-0123456789 /data
+          for _ in $(seq 1 30); do
+            # Any answer, even "access denied", means the storage is up.
+            if curl --silent --output /dev/null http://127.0.0.1:9000/; then exit 0; fi
             sleep 2
           done
           docker logs storage

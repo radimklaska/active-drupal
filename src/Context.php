@@ -12,6 +12,7 @@ use ActiveDrupal\Drupal\Database;
 use ActiveDrupal\Drupal\Drush;
 use ActiveDrupal\Host\EnvFile;
 use ActiveDrupal\Host\Layout;
+use ActiveDrupal\Host\DatabasePool;
 use ActiveDrupal\Host\Maintenance;
 use ActiveDrupal\Host\Releases;
 use ActiveDrupal\Host\Shell;
@@ -103,6 +104,11 @@ class Context
     public function maintenance(): Maintenance
     {
         return new Maintenance($this->layout());
+    }
+
+    public function databasePool(): DatabasePool
+    {
+        return new DatabasePool($this->layout());
     }
 
     public function state(string $env): State

@@ -21,8 +21,38 @@ final class DatabasePool
     public const KIND_PREVIEW = 'preview';
     public const KIND_SCRATCH = 'scratch';
 
-    public function __construct(private readonly Layout $layout)
+    public function __construct(private readonly Layout $layout, private readonly int $lockWaitSeconds = 300)
     {
+    }
+
+    /**
+     * Runs the callback while nobody else assigns or registers databases of this project.
+     *
+     * Environments have locks of their own; this one spans the project, so that two
+     * environments set up at the same moment cannot be given the same database.
+     *
+     * @template T
+     *
+     * @param callable(): T $callback
+     *
+     * @return T
+     */
+    public function locked(callable $callback): mixed
+    {
+        $directory = $this->layout->sharedDir();
+        if (!is_dir($directory) && !mkdir($directory, 0700, true) && !is_dir($directory)) {
+            throw new \RuntimeException(sprintf('Cannot create %s', $directory));
+        }
+        try {
+            $lock = Lock::acquire($directory . '/databases.lock', $this->lockWaitSeconds, 'database assignment');
+        } catch (LockException $e) {
+            throw new LockException('Another operation is assigning databases of this project. Try again when it has finished.', 0, $e);
+        }
+        try {
+            return $callback();
+        } finally {
+            $lock->release();
+        }
     }
 
     /**
@@ -44,7 +74,7 @@ final class DatabasePool
     }
 
     /**
-     * Stores, or replaces, the settings of one database.
+     * Stores, or replaces, the settings of one database. Call it inside locked().
      *
      * @param array<string, mixed> $settings keys: host, port, name, user, password
      */

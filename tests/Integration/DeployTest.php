@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ActiveDrupal\Tests\Integration;
 
 use ActiveDrupal\Host\EnvFile;
+use ActiveDrupal\Host\Lock;
 use ActiveDrupal\Tests\Support\HostSandbox;
 use ActiveDrupal\Tests\TempDirTrait;
 use PHPUnit\Framework\TestCase;
@@ -315,6 +316,50 @@ final class DeployTest extends TestCase
         self::assertSame(0, $sandbox->run($sandbox->layout->releaseDir('pr-9', $third), ['command' => 'database:list']), $sandbox->lastOutput);
         self::assertMatchesRegularExpression('/demo_preview_1\s+\|\s+preview\s+\|\s+db\.example\.com\s+\|\s+pr-9/', $sandbox->lastOutput);
         self::assertStringNotContainsString('pw-demo_preview_1', $sandbox->lastOutput);
+    }
+
+    public function testNoDatabaseIsAssignedWhileAnotherAssignmentRuns(): void
+    {
+        $sandbox = $this->sandbox(['previews' => ['max' => 2], 'sanitize' => ['enabled' => false]]);
+        $first = $sandbox->upload('pr-1');
+        $directory = $sandbox->layout->releaseDir('pr-1', $first);
+        $sandbox->provision('pr-1', $directory);
+
+        // Somebody else is in the middle of choosing a database for their environment.
+        $other = Lock::acquire($sandbox->layout->sharedDir() . '/databases.lock', 0, 'another deploy');
+        try {
+            self::assertSame(1, $sandbox->deploy('pr-1', $first, null, false));
+            self::assertStringContainsString('assigning databases', $sandbox->lastOutput);
+            self::assertFileDoesNotExist($sandbox->layout->envFile('pr-1'), 'Nothing was assigned in the meantime.');
+            self::assertSame(1, $sandbox->run($directory, ['command' => 'database:register'], (string) json_encode(['name' => 'demo_preview_2', 'password' => 'x'])));
+        } finally {
+            $other->release();
+        }
+
+        self::assertSame(0, $sandbox->deploy('pr-1', $first, null, false), $sandbox->lastOutput);
+        self::assertSame('demo_preview_1', EnvFile::read($sandbox->layout->envFile('pr-1'))['database']['name']);
+    }
+
+    public function testDestroyNeverEmptiesADatabaseAnotherEnvironmentUses(): void
+    {
+        $sandbox = $this->sandbox(['previews' => ['max' => 2], 'sanitize' => ['enabled' => false]]);
+        $first = $sandbox->upload('pr-1');
+        self::assertSame(0, $sandbox->deploy('pr-1', $first), $sandbox->lastOutput);
+        $second = $sandbox->upload('pr-2');
+        self::assertSame(0, $sandbox->deploy('pr-2', $second), $sandbox->lastOutput);
+        $kept = EnvFile::read($sandbox->layout->envFile('pr-1'))['database'];
+        $before = $sandbox->database->content($kept);
+        self::assertNotSame([], $before['tables']);
+
+        // Two environments point at one database, as after a mistake made by hand.
+        $settings = EnvFile::read($sandbox->layout->envFile('pr-2'));
+        $settings['database'] = $kept;
+        EnvFile::write($sandbox->layout->envFile('pr-2'), $settings);
+
+        self::assertSame(0, $sandbox->run($sandbox->layout->releaseDir('pr-1', $first), ['command' => 'env:destroy', 'environment' => 'pr-2', '--yes' => true]), $sandbox->lastOutput);
+        self::assertStringContainsString('used by another environment', $sandbox->lastOutput);
+        self::assertSame($before, $sandbox->database->content($kept));
+        self::assertDirectoryDoesNotExist($sandbox->layout->envDir('pr-2'));
     }
 
     public function testDatabaseNamesOutsideTheProjectAreNotRegistered(): void

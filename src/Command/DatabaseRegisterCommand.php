@@ -48,13 +48,14 @@ final class DatabaseRegisterCommand extends BaseCommand
         } else {
             throw new \RuntimeException(sprintf('"%s" matches no environment, preview slot or the scratch database of this project.', $name));
         }
-        (new DatabasePool($context->layout()))->put([
+        $pool = $context->databasePool();
+        $pool->locked(static fn () => $pool->put([
             'host' => (string) ($settings['host'] ?? $config->databaseHost),
             'port' => (int) ($settings['port'] ?? $config->databasePort),
             'name' => $name,
             'user' => (string) ($settings['user'] ?? $name),
             'password' => (string) ($settings['password'] ?? ''),
-        ], $kind);
+        ], $kind));
         $context->step(sprintf('Database %s is registered', $name));
 
         return self::SUCCESS;

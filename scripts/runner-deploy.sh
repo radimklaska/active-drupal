@@ -12,6 +12,8 @@
 #   ACTIVE24_API_KEY, ACTIVE24_API_SECRET    needed when a database has to be created (provision: active24)
 #   ACTIVE24_HOSTING_ID                      only when the account has several hostings
 #   PREVIEW_AUTH                             optional "user:password" for environments that are not production
+#   EXPECTED_ENVIRONMENT                     the environment this run may deploy to (required)
+#   EXPECTED_COMMIT                          optional: the commit this run may deploy
 
 set -euo pipefail
 
@@ -28,6 +30,19 @@ fi
 need jq rsync ssh
 plan_load "$plan_file"
 [ -n "$PLAN_RELEASE" ] || die "The plan names no release."
+# The plan was written where the project's dependencies run. Which environment this run may
+# touch is decided by whoever started it, not by the plan.
+[ -n "${EXPECTED_ENVIRONMENT:-}" ] || die "EXPECTED_ENVIRONMENT is not set: name the environment this run may deploy to."
+[ "$PLAN_ENV" = "$EXPECTED_ENVIRONMENT" ] \
+  || die "The built release is planned for another environment than the one this run was started for."
+if [[ "$EXPECTED_ENVIRONMENT" =~ ^pr-[0-9]+$ ]]; then
+  [ "$PLAN_TYPE" = preview ] || die "A preview must not be planned as another type of environment."
+elif [ "$PLAN_TYPE" = preview ]; then
+  die "Unexpected environment type in the plan."
+fi
+if [ -n "${EXPECTED_COMMIT:-}" ] && [ "$PLAN_COMMIT" != "$EXPECTED_COMMIT" ]; then
+  die "The built release is not made from the commit this run was started for."
+fi
 if [ ! -f "$release_local/vendor/bin/active-drupal" ] || [ ! -f "$release_local/active-drupal.yml" ]; then
   die "$release_local is not a built project (vendor/bin/active-drupal or active-drupal.yml is missing)."
 fi

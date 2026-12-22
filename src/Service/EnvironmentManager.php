@@ -55,7 +55,7 @@ final class EnvironmentManager
      */
     public function preflight(ProjectConfig $config, Environment $environment): array
     {
-        $pool = new DatabasePool($this->context->layout());
+        $pool = $this->context->databasePool();
         $result = ['exists' => $this->exists($environment->name), 'allowed' => true, 'reason' => '', 'database' => null, 'scratch_database' => null];
 
         $scratch = $config->environment(EnvironmentName::SCRATCH);
@@ -108,8 +108,19 @@ final class EnvironmentManager
      */
     public function ensure(ProjectConfig $config, Environment $environment, array $input = []): bool
     {
+        // From choosing a database until the choice is written down, nobody else may choose one:
+        // two previews set up at the same moment must not end up sharing a database.
+        $pool = $this->context->databasePool();
+
+        return $pool->locked(fn (): bool => $this->ensureLocked($pool, $config, $environment, $input));
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     */
+    private function ensureLocked(DatabasePool $pool, ProjectConfig $config, Environment $environment, array $input): bool
+    {
         $layout = $this->context->layout();
-        $pool = new DatabasePool($layout);
         $env = $environment->name;
         $created = !$this->exists($env);
         if ($created) {
@@ -192,6 +203,24 @@ final class EnvironmentManager
     }
 
     /**
+     * @return array<string, string> database name by environment name
+     */
+    private function databaseUsers(DatabasePool $pool): array
+    {
+        $users = [];
+        foreach ($this->names() as $name) {
+            if ($this->exists($name)) {
+                $database = $this->context->envData($name)['database']['name'] ?? null;
+                if (is_string($database)) {
+                    $users[$name] = $database;
+                }
+            }
+        }
+
+        return $users;
+    }
+
+    /**
      * @param array<string, mixed> $pooled
      *
      * @return array{host: string, port: int, name: string, user: string, password: string}
@@ -219,14 +248,28 @@ final class EnvironmentManager
         }
         $layout = $this->context->layout();
         $this->context->info($this->context->adapter($config)->unlinkRoute($environment));
-        if ($this->exists($environment->name)) {
-            try {
-                $dropped = $this->context->database($environment->name)->dropAllTables($this->context->envData($environment->name)['database'] ?? []);
-                $this->context->info(sprintf('Dropped %d database tables.', $dropped));
-            } catch (\Throwable $e) {
-                $this->context->warn('Could not empty the database: ' . $e->getMessage());
+        $pool = $this->context->databasePool();
+        $pool->locked(function () use ($pool, $environment, $layout): void {
+            if ($this->exists($environment->name)) {
+                $database = $this->context->envData($environment->name)['database'] ?? [];
+                // Empty the database only when it is this environment's alone.
+                $users = array_keys(array_filter(
+                    $this->databaseUsers($pool),
+                    static fn (string $name): bool => $name === (string) ($database['name'] ?? ''),
+                ));
+                if ($users !== [$environment->name]) {
+                    $this->context->warn('The database is used by another environment too and was left as it is.');
+                } else {
+                    try {
+                        $dropped = $this->context->database($environment->name)->dropAllTables($database);
+                        $this->context->info(sprintf('Dropped %d database tables.', $dropped));
+                    } catch (\Throwable $e) {
+                        $this->context->warn('Could not empty the database: ' . $e->getMessage());
+                    }
+                }
             }
-        }
-        $this->context->releases()->removeTree($layout->envDir($environment->name));
+            // Removing the settings file is what frees the database for the next environment.
+            $this->context->releases()->removeTree($layout->envDir($environment->name));
+        });
     }
 }
