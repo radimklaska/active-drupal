@@ -52,7 +52,10 @@ final class DeployTest extends TestCase
 
         // Install, replace the first password, apply the environment's configuration, rebuild;
         // nothing ran against a live address before that.
-        self::assertSame(['dev:site:install', 'dev:php:eval', 'dev:deploy', 'dev:cache:rebuild'], $sandbox->drushCommands());
+        self::assertSame(
+            ['dev:site:install', 'dev:php:eval', 'dev:php:script', 'dev:deploy', 'dev:config:import', 'dev:cache:rebuild'],
+            $sandbox->drushCommands(),
+        );
         $log = $sandbox->drushLog();
         self::assertContains('--existing-config', $log[0]['arguments']);
         self::assertTrue($log[1]['new_password_in_environment']);
@@ -93,8 +96,8 @@ final class DeployTest extends TestCase
 
         self::assertSame($second, basename((string) readlink($sandbox->layout->currentLink('dev'))));
         self::assertFileExists($sandbox->layout->backupsDir('dev') . '/predeploy-' . $second . '.sql.gz');
-        self::assertSame('dev:deploy', $sandbox->drushCommands()[4]);
-        self::assertCount(5, $sandbox->drushCommands());
+        self::assertSame('dev:deploy', $sandbox->drushCommands()[6]);
+        self::assertCount(7, $sandbox->drushCommands());
         $db = EnvFile::read($sandbox->layout->envFile('dev'))['database'];
         self::assertContains('deployed ' . $second, $sandbox->database->content($db)['log']);
         // The credentials of an existing environment are kept as they are.

@@ -243,6 +243,40 @@ final class ProjectConfig
     }
 
     /**
+     * Arguments of "drush site:install" that turn an empty database into the site.
+     *
+     * @return list<string>
+     */
+    public function installArguments(): array
+    {
+        $arguments = $this->stringList('deploy.install.arguments');
+
+        return $arguments === [] ? ['--existing-config'] : $arguments;
+    }
+
+    /**
+     * Drush commands to run after a fresh install, each as its list of arguments.
+     *
+     * @return list<list<string>>
+     */
+    public function installPostSteps(): array
+    {
+        $steps = [];
+        foreach ($this->stringList('deploy.install.post') as $step) {
+            $words = array_values(array_filter(
+                array_map('strval', str_getcsv(trim($step), ' ', '"', '\\')),
+                static fn (string $word): bool => $word !== '',
+            ));
+            if (($words[0] ?? '') !== 'drush' || count($words) < 2) {
+                throw new ConfigException(sprintf('"deploy.install.post" entries must be Drush commands starting with "drush", got: %s', $step));
+            }
+            $steps[] = array_slice($words, 1);
+        }
+
+        return $steps;
+    }
+
+    /**
      * @param array<string, mixed> $data
      */
     private static function requireString(array $data, string $key): string

@@ -109,6 +109,7 @@ final class ReleasePlanCommand extends BaseCommand
             'production' => $config->productionEnvironment(),
             'previews' => ['enabled' => $config->previewsEnabled, 'max' => $config->previewsMax, 'ttl_days' => $config->previewsTtlDays],
             'backup' => ['enabled' => (bool) $config->get('backup.enabled', true), 'max_age_hours' => $config->int('backup.max_age_hours', 36, 1, 10000)],
+            'install' => ['arguments' => $config->installArguments(), 'post' => $config->installPostSteps()],
         ];
         if ($input->getOption('write')) {
             if ($release === null) {

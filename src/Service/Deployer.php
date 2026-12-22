@@ -259,10 +259,7 @@ final class Deployer
     {
         $context = $this->context;
         $drush = $context->drush($config);
-        $arguments = $config->stringList('deploy.install.arguments');
-        if ($arguments === []) {
-            $arguments = ['--existing-config'];
-        }
+        $arguments = $config->installArguments();
         $context->step('Empty database: installing the site (drush site:install ' . implode(' ', $arguments) . ')');
         // Drush takes the first password as an argument only. It is random, hidden in the output and
         // replaced straight away below, before the site is reachable. Log in with one-time links
@@ -274,17 +271,19 @@ final class Deployer
             ['--account-name=' . (string) $config->get('deploy.install.account', 'admin'), '--account-pass=' . $password, '--yes']
         ));
         $this->scrambleAdministratorPassword($config, $environment, $releaseDir, $envFile);
-        // The installer imports the exported configuration as it is. What this environment adds to
-        // or leaves out of it (Configuration Split) is applied the same way as on every later deploy.
-        $context->step('Applying the configuration of this environment (drush deploy)');
+
+        // A site installed from a profile is a different site than the one the configuration was
+        // exported from, as far as Drupal can tell. Give it that site's identity, then bring it to
+        // the state of the release the same way every later deploy does.
+        $drush->mustRun($releaseDir, $envFile, $environment->url(), ['php:script', dirname(__DIR__, 2) . '/drupal/align-site-uuid.php']);
+        $context->step('Applying the configuration of this release (drush deploy)');
         $drush->mustRun($releaseDir, $envFile, $environment->url(), ['deploy', '--yes']);
-        foreach ($config->stringList('deploy.install.post') as $step) {
-            $words = str_getcsv(trim($step), ' ', '"', '\\');
-            if (($words[0] ?? '') !== 'drush' || count($words) < 2) {
-                throw new DeployFailedException(sprintf('"deploy.install.post" entries must be Drush commands starting with "drush", got: %s', $step));
-            }
-            $context->step('After install: ' . $step);
-            $drush->mustRun($releaseDir, $envFile, $environment->url(), array_values(array_map('strval', array_slice($words, 1))));
+        // Modules that change what is imported (Configuration Split) take part from the second import on.
+        $drush->mustRun($releaseDir, $envFile, $environment->url(), ['config:import', '--yes']);
+
+        foreach ($config->installPostSteps() as $step) {
+            $context->step('After install: drush ' . implode(' ', $step));
+            $drush->mustRun($releaseDir, $envFile, $environment->url(), $step);
         }
         $drush->mustRun($releaseDir, $envFile, $environment->url(), ['cache:rebuild']);
     }

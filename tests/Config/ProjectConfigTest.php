@@ -196,4 +196,25 @@ final class ProjectConfigTest extends TestCase
             unlink($file);
         }
     }
+
+    public function testInstallStepsAreReadAsDrushCommands(): void
+    {
+        $config = ProjectConfig::fromArray(['project' => 'demo', 'domain' => 'example.com']);
+        self::assertSame(['--existing-config'], $config->installArguments());
+        self::assertSame([], $config->installPostSteps());
+
+        $config = ProjectConfig::fromArray(['project' => 'demo', 'domain' => 'example.com', 'deploy' => ['install' => [
+            'arguments' => ['standard', '--locale=cs'],
+            'post' => ['drush php:script scripts/content.php', 'drush  config:set system.site name "My site" --yes'],
+        ]]]);
+        self::assertSame(['standard', '--locale=cs'], $config->installArguments());
+        self::assertSame(
+            [['php:script', 'scripts/content.php'], ['config:set', 'system.site', 'name', 'My site', '--yes']],
+            $config->installPostSteps(),
+        );
+
+        $config = ProjectConfig::fromArray(['project' => 'demo', 'domain' => 'example.com', 'deploy' => ['install' => ['post' => ['rm -rf /']]]]);
+        $this->expectException(ConfigException::class);
+        $config->installPostSteps();
+    }
 }

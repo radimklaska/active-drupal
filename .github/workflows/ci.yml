@@ -111,12 +111,23 @@ jobs:
           grep -q 'active-drupal release handover' web/index.php \
             || { echo "::error::web/index.php lacks the release handover block. Add radimklaska/active-drupal to extra.drupal-scaffold.allowed-packages."; exit 1; }
 
-      - name: Install the site from its exported configuration
+      - name: Install the site the way a new environment is installed
         if: ${{ inputs.install-test }}
         run: |
           set -euo pipefail
-          vendor/bin/drush site:install --existing-config --yes \
+          # The same steps as on the host: install, take the identity of the exported
+          # configuration, apply the release, import once more for Configuration Split.
+          mapfile -t arguments < <(jq -r '.install.arguments[]' "$RUNNER_TEMP/plan.json")
+          vendor/bin/drush site:install "${arguments[@]}" --yes \
             --db-url=mysql://drupal:drupal@127.0.0.1:3306/drupal --account-pass="$(openssl rand -hex 16)"
+          vendor/bin/drush php:script vendor/radimklaska/active-drupal/drupal/align-site-uuid.php
+          vendor/bin/drush deploy --yes
+          vendor/bin/drush config:import --yes
+          while IFS= read -r step; do
+            mapfile -t words < <(jq -r '.[]' <<< "$step")
+            echo "After install: drush ${words[*]}"
+            vendor/bin/drush "${words[@]}"
+          done < <(jq -c '.install.post[]' "$RUNNER_TEMP/plan.json")
           vendor/bin/drush status --fields=drupal-version,bootstrap,db-status
           # After a clean install nothing may differ from the exported configuration.
           differences="$(vendor/bin/drush config:status --format=list 2>/dev/null || true)"
