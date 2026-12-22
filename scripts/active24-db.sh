@@ -105,7 +105,15 @@ find_database() {
   [ "$API_STATUS" = 200 ] || api_fail "Listing databases"
   list="$(items)" || exit 1
   DATABASE_ID="$(printf '%s' "$list" | jq -r --arg name "$1" '[.[] | select(.dbName == $name and (.deleted | not))][0].id // empty')"
+  DATABASE_USER="$(printf '%s' "$list" | jq -r --arg name "$1" '[.[] | select(.dbName == $name and (.deleted | not))][0].dbUser // empty')"
   [ -z "$DATABASE_ID" ] || assert_match "$DATABASE_ID" '^[0-9]+$' "database id"
+}
+
+# The provider allows 15 characters for the name of a database user, fewer than a readable
+# database name needs, and user names share one server with every other customer. So the
+# user is named after a fingerprint of the database name: "ad" and 13 hexadecimal digits.
+user_for() {
+  printf 'ad%s' "$(printf '%s' "$1" | sha256sum | cut -c1-13)"
 }
 
 command="${1:-}"
@@ -142,8 +150,10 @@ case "$command" in
     # 40 random characters from a 62-letter alphabet. The database server is reachable from the internet.
     password="$(python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(40)))')"
     [ "${#password}" = 40 ] || die "Could not generate a password."
-    DB_NAME="$name" DB_PASSWORD="$password" DB_NOTE="${3:-Managed by active-drupal}" DB_TYPE="${ACTIVE24_DB_TYPE:-mariadb114}" \
-      jq -n '{domain: env.ACTIVE24_DOMAIN, dbName: env.DB_NAME, dbUser: env.DB_NAME, dbPassword: env.DB_PASSWORD,
+    user="$(user_for "$name")"
+    assert_match "$user" '^ad[0-9a-f]{13}$' "database user name"
+    DB_NAME="$name" DB_USER="$user" DB_PASSWORD="$password" DB_NOTE="${3:-Managed by active-drupal}" DB_TYPE="${ACTIVE24_DB_TYPE:-mariadb114}" \
+      jq -n '{domain: env.ACTIVE24_DOMAIN, dbName: env.DB_NAME, dbUser: env.DB_USER, dbPassword: env.DB_PASSWORD,
               dbType: env.DB_TYPE, defaultCollation: "utf8mb4_general_ci", note: env.DB_NOTE}' > "$WORK_DIR/body.json"
     api POST "/v1/user/self/hosting/$HOSTING_ID/db" "$WORK_DIR/body.json"
     rm -f "$WORK_DIR/body.json"
@@ -151,7 +161,9 @@ case "$command" in
     # Believe the list, not the answer: the database must be there now.
     find_database "$name"
     [ -n "$DATABASE_ID" ] || die "The provider accepted the request, but database $name does not exist."
-    DB_NAME="$name" DB_PASSWORD="$password" jq -cn '{name: env.DB_NAME, user: env.DB_NAME, password: env.DB_PASSWORD}'
+    # The user name is taken from the provider's record, in case it changed what was asked for.
+    assert_match "$DATABASE_USER" '^[A-Za-z0-9_]{1,64}$' "database user name from the provider"
+    DB_NAME="$name" DB_USER="$DATABASE_USER" DB_PASSWORD="$password" jq -cn '{name: env.DB_NAME, user: env.DB_USER, password: env.DB_PASSWORD}'
     ;;
 
   delete)
