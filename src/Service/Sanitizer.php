@@ -148,12 +148,14 @@ final class Sanitizer
             $context->step(sprintf('Loading the sanitized copy of production into "%s"', $env));
             // The environment is closed while its database is replaced. When this fails half-way
             // it stays closed: run the sync again, or reopen it with "maintenance <env> --off".
-            $context->maintenance()->enable($env, 'sync in progress');
+            $closedHere = $context->maintenance()->enable($env, 'sync in progress');
             $database->dropAllTables($data['database']);
             $database->import($data['database'], $layout->sanitizedDump());
             $context->step('Applying this environment\'s code to the data (drush deploy)');
             $context->drush($config)->mustRun($layout->releaseDir($env, $release), $layout->envFile($env), $environment->url(), ['deploy', '--yes']);
-            $context->maintenance()->disable($env);
+            if ($closedHere) {
+                $context->maintenance()->disable($env);
+            }
 
             $production = $config->productionEnvironment();
             if ($withFiles && $production !== null) {

@@ -47,6 +47,13 @@ final class Deployer
 
         $lock = Lock::acquire($layout->lockFile($env), 900, 'deploy ' . $release);
         try {
+            if (($reason = $context->maintenance()->reason($env)) !== null) {
+                throw new DeployFailedException(sprintf(
+                    '"%1$s" is closed for maintenance (%2$s). Check it, reopen it with "active-drupal maintenance %1$s --off", then deploy again.',
+                    $env,
+                    $reason
+                ));
+            }
             $context->step(sprintf('Deploying release %s to "%s" (%s)', $release, $env, (string) $environment->url()));
             if ($this->environments->ensure($config, $environment, $input)) {
                 $context->info(sprintf('Created environment "%s".', $env));
@@ -179,18 +186,25 @@ final class Deployer
                 $this->rotate($layout->backupsDir($env), 'prerollback-', 2);
                 // Nobody may reach the site while its database is empty or half loaded. When the
                 // import fails the environment stays closed until someone has looked at it.
-                $context->maintenance()->enable($env, 'rollback in progress');
+                $closedHere = $context->maintenance()->enable($env, 'rollback in progress');
                 $releases->activate($env, $target);
                 $context->step('Restoring the database snapshot taken before the newer release');
                 $database->dropAllTables($data['database']);
                 $database->import($data['database'], $snapshot);
                 $this->assertDrupal($database, $data['database']);
-                $context->maintenance()->disable($env);
+                // A closure that was there before, for example one made by hand, is not ours to lift.
+                if ($closedHere) {
+                    $context->maintenance()->disable($env);
+                }
             } else {
                 $releases->activate($env, $target);
             }
             $context->drush($config)->mustRun($layout->releaseDir($env, $target), $layout->envFile($env), $environment->url(), ['cache:rebuild']);
-            $this->smoke($config, $environment, $data, $target);
+            if ($context->maintenance()->active($env)) {
+                $context->warn(sprintf('"%1$s" was closed for maintenance before and stays closed: reopen it with "active-drupal maintenance %1$s --off".', $env));
+            } else {
+                $this->smoke($config, $environment, $data, $target);
+            }
             $state->addDeployment(['release' => $target, 'result' => 'ok', 'mode' => 'rollback', 'previous' => $current])->save();
             $context->step(sprintf('"%s" is serving release %s', $env, $target));
 
@@ -347,11 +361,13 @@ final class Deployer
             }
             if ($snapshot !== null && is_file($snapshot)) {
                 $context->step('Restoring the database snapshot taken before the deploy');
-                $context->maintenance()->enable($env, 'rollback in progress');
+                $closedHere = $context->maintenance()->enable($env, 'rollback in progress');
                 $database->dropAllTables($db);
                 $database->import($db, $snapshot);
                 $this->assertDrupal($database, $db);
-                $context->maintenance()->disable($env);
+                if ($closedHere) {
+                    $context->maintenance()->disable($env);
+                }
             } elseif ($mode !== 'update') {
                 // The release that is live again had no usable database before this deploy either.
                 $database->dropAllTables($db);

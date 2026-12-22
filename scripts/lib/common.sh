@@ -31,18 +31,35 @@ require_env() {
 }
 
 # A private scratch directory, removed when the script ends.
-work_dir() {
+#
+# Call it as a plain statement and read $WORK_DIR afterwards. Never call it
+# inside $(...): a subshell could not hand the path back to the script, and
+# the directory, with the keys in it, would stay behind.
+ensure_work_dir() {
   if [ -z "$WORK_DIR" ]; then
     WORK_DIR="$(umask 077 && mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/active-drupal.XXXXXXXX")"
   fi
-  printf '%s' "$WORK_DIR"
 }
 
 cleanup_work_dir() {
   if [ -n "$WORK_DIR" ] && [ -d "$WORK_DIR" ]; then
     rm -rf "$WORK_DIR"
   fi
+  WORK_DIR=""
 }
+
+# Scripts that need more at exit define on_exit(); the scratch directory is removed in any case.
+_common_exit() {
+  local code=$?
+  if declare -F on_exit >/dev/null; then
+    on_exit "$code" || true
+  fi
+  cleanup_work_dir
+  exit "$code"
+}
+trap _common_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # True when the value is safe to place into a remote command line as one word.
 is_safe_word() {
@@ -63,10 +80,11 @@ ssh_setup() {
   need ssh
   require_env DEPLOY_SSH_HOST DEPLOY_SSH_USER DEPLOY_SSH_KEY DEPLOY_SSH_KNOWN_HOSTS
   local port="${DEPLOY_SSH_PORT:-22}" dir
+  ensure_work_dir
   assert_match "$DEPLOY_SSH_HOST" '^[A-Za-z0-9.-]+$' "DEPLOY_SSH_HOST"
   assert_match "$DEPLOY_SSH_USER" '^[A-Za-z0-9._-]+$' "DEPLOY_SSH_USER"
   assert_match "$port" '^[0-9]{1,5}$' "DEPLOY_SSH_PORT"
-  dir="$(work_dir)"
+  dir="$WORK_DIR"
   (umask 077 && printf '%s\n' "$DEPLOY_SSH_KEY" > "$dir/ssh_key" && printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$dir/known_hosts")
   SSH_TARGET="$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST"
   SSH_OPTIONS=(

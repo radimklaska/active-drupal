@@ -201,7 +201,7 @@ final class BackupManager
                 $this->rotate($layout->backupsDir($env), 'prerestore-', 2);
             }
             // Nobody may reach the site while its database is empty or half loaded.
-            $maintenance->enable($env, 'restore in progress');
+            $closedHere = $maintenance->enable($env, 'restore in progress');
             try {
                 $database->dropAllTables($data['database']);
                 $database->importStream(
@@ -218,7 +218,10 @@ final class BackupManager
                     try {
                         $database->dropAllTables($data['database']);
                         $database->import($data['database'], $safety);
-                        $maintenance->disable($env);
+                        // Reopen only a closure made here, and only over a database that is a site again.
+                        if ($closedHere && $database->hasDrupal($data['database'])) {
+                            $maintenance->disable($env);
+                        }
                         $context->warn('The restore failed; the database from before the restore is back in place.');
                     } catch (\Throwable) {
                         // Reported below: the environment stays closed.
@@ -256,7 +259,11 @@ final class BackupManager
             if ($current !== null) {
                 $context->drush($config)->mustRun($layout->releaseDir($env, $current), $layout->envFile($env), $environment->url(), ['cache:rebuild']);
             }
-            $maintenance->disable($env);
+            if ($closedHere) {
+                $maintenance->disable($env);
+            } else {
+                $context->warn(sprintf('"%1$s" was closed for maintenance before the restore and stays closed: reopen it with "active-drupal maintenance %1$s --off".', $env));
+            }
             $context->state($env)->set('last_restore', ['id' => $backup['id'], 'at' => State::now()])->save();
             $context->step(sprintf('Backup %s is restored', $backup['id']));
 

@@ -65,6 +65,26 @@ final class OperationsTest extends TestCase
 
         self::assertSame(1, $code);
         self::assertFileExists($sandbox->layout->maintenanceFile('dev'));
+
+        // A closed environment refuses deploys until someone has reopened it.
+        $next = $sandbox->upload('dev');
+        self::assertSame(1, $sandbox->deploy('dev', $next));
+        self::assertStringContainsString('closed for maintenance (rollback in progress)', $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->run($sandbox->layout->releaseDir('dev', $second), ['command' => 'maintenance', 'environment' => 'dev', '--off' => true]));
+    }
+
+    public function testOperationsDoNotLiftAClosureMadeByHand(): void
+    {
+        [$sandbox, [$first, $second]] = $this->deployedTwice();
+        $live = $sandbox->layout->releaseDir('dev', $second);
+        self::assertSame(0, $sandbox->run($live, ['command' => 'maintenance', 'environment' => 'dev', '--on' => true]));
+
+        self::assertSame(0, $sandbox->run($live, ['command' => 'rollback', 'environment' => 'dev', '--with-db' => true]), $sandbox->lastOutput);
+
+        self::assertSame($first, basename((string) readlink($sandbox->layout->currentLink('dev'))));
+        self::assertFileExists($sandbox->layout->maintenanceFile('dev'));
+        self::assertStringContainsString('closed by hand', (string) file_get_contents($sandbox->layout->maintenanceFile('dev')));
+        self::assertStringContainsString('stays closed', $sandbox->lastOutput);
     }
 
     public function testRollbackToANamedReleaseAndRefusalWhenThereIsNone(): void

@@ -4,7 +4,7 @@
 #
 #   active24-db.sh list
 #   active24-db.sh exists NAME            exit code 0 when it exists, 3 when not
-#   active24-db.sh create NAME [NOTE]     prints {"name","user","password","host?"} as JSON
+#   active24-db.sh create NAME [NOTE]     prints {"name","user","password"} as JSON
 #   active24-db.sh delete NAME
 #
 # Environment:
@@ -23,17 +23,20 @@ set -euo pipefail
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib/common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
-trap cleanup_work_dir EXIT
 
 API_BASE="${ACTIVE24_API_BASE:-https://rest.active24.cz}"
 HOSTING_ID="${ACTIVE24_HOSTING_ID:-}"
 API_STATUS=""
 API_BODY=""
+DATABASE_ID=""
+
+# Functions below report through these variables and are called as plain
+# statements, so that an error stops the script wherever it happens.
 
 # usage: api METHOD PATH [BODY_FILE]; sets API_STATUS and API_BODY.
 api() {
-  local method="$1" path="$2" body_file="${3:-}" dir timestamp signature
-  dir="$(work_dir)"
+  local method="$1" path="$2" body_file="${3:-}" timestamp signature
+  ensure_work_dir
   timestamp="$(date -u +%s)"
   # Signature: HMAC-SHA1 of "METHOD path timestamp". The secret reaches the helper through the environment.
   signature="$(A24_MESSAGE="$method $path $timestamp" python3 -c '
@@ -48,11 +51,11 @@ print(hmac.new(os.environ["ACTIVE24_API_SECRET"].encode(), os.environ["A24_MESSA
       printf 'header = "Content-Type: application/json"\n'
       printf 'data = "@%s"\n' "$body_file"
     fi
-  } > "$dir/curl.conf"
+  } > "$WORK_DIR/curl.conf"
   API_STATUS="$(curl --silent --show-error --max-time 60 --proto '=https' --request "$method" \
-    --config "$dir/curl.conf" --output "$dir/response" --write-out '%{http_code}' "$API_BASE$path")" || API_STATUS="000"
-  API_BODY="$(cat "$dir/response" 2>/dev/null || true)"
-  rm -f "$dir/curl.conf" "$dir/response"
+    --config "$WORK_DIR/curl.conf" --output "$WORK_DIR/response" --write-out '%{http_code}' "$API_BASE$path")" || API_STATUS="000"
+  API_BODY="$(cat "$WORK_DIR/response" 2>/dev/null || true)"
+  rm -f "$WORK_DIR/curl.conf" "$WORK_DIR/response"
 }
 
 # Stops with the provider's message, which is free of secrets, but never with the request.
@@ -62,80 +65,87 @@ api_fail() {
   die "$what failed (HTTP $API_STATUS)${message:+: $message}"
 }
 
-hosting_id() {
+# Lists come either as an array or wrapped as {"items": [...]}.
+items() {
+  printf '%s' "$API_BODY" | jq -c 'if type == "array" then . elif type == "object" and (.items | type) == "array" then .items else error("unexpected answer") end' 2>/dev/null \
+    || die "The provider answered in an unexpected form."
+}
+
+# Sets HOSTING_ID.
+resolve_hosting() {
+  local list count
   if [ -z "$HOSTING_ID" ]; then
     api GET /v1/user/self/hosting
     [ "$API_STATUS" = 200 ] || api_fail "Listing the hostings of the account"
-    local count
-    count="$(printf '%s' "$API_BODY" | jq 'length')"
+    list="$(items)" || exit 1
+    count="$(printf '%s' "$list" | jq 'length')"
     [ "$count" = 1 ] || die "The account has $count hostings: set ACTIVE24_HOSTING_ID to the one to use."
-    HOSTING_ID="$(printf '%s' "$API_BODY" | jq -r '.[0].id')"
+    HOSTING_ID="$(printf '%s' "$list" | jq -r '.[0].id')"
   fi
   assert_match "$HOSTING_ID" '^[0-9]+$' "hosting id"
-  printf '%s' "$HOSTING_ID"
 }
 
-# Prints the id of the live (not deleted) database with the given name, or nothing.
-database_id() {
-  local name="$1" id
-  id="$(hosting_id)"
-  api GET "/v1/user/self/hosting/$id/db"
+# Sets DATABASE_ID to the id of the live (not deleted) database with the given name, or to nothing.
+find_database() {
+  local list
+  api GET "/v1/user/self/hosting/$HOSTING_ID/db"
   [ "$API_STATUS" = 200 ] || api_fail "Listing databases"
-  printf '%s' "$API_BODY" | jq -r --arg name "$name" '[.[] | select(.dbName == $name and (.deleted | not))][0].id // empty'
+  list="$(items)" || exit 1
+  DATABASE_ID="$(printf '%s' "$list" | jq -r --arg name "$1" '[.[] | select(.dbName == $name and (.deleted | not))][0].id // empty')"
+  [ -z "$DATABASE_ID" ] || assert_match "$DATABASE_ID" '^[0-9]+$' "database id"
 }
 
 command="${1:-}"
 name="${2:-}"
 need curl jq python3
 require_env ACTIVE24_API_KEY ACTIVE24_API_SECRET
-[[ "$ACTIVE24_API_KEY" =~ ^[A-Za-z0-9_-]+$ ]] || die "ACTIVE24_API_KEY has an unexpected form."
-if [ "$command" != list ]; then
-  assert_match "$name" '^[A-Za-z0-9_]{1,64}$' "database name"
-fi
+assert_match "$ACTIVE24_API_KEY" '^[A-Za-z0-9_-]+$' "ACTIVE24_API_KEY"
+case "$command" in
+  list) ;;
+  exists | create | delete) assert_match "$name" '^[A-Za-z0-9_]{1,64}$' "database name" ;;
+  *) die "Usage: active24-db.sh list | exists NAME | create NAME [NOTE] | delete NAME" ;;
+esac
+resolve_hosting
 
 case "$command" in
   list)
-    id="$(hosting_id)"
-    api GET "/v1/user/self/hosting/$id/db"
+    api GET "/v1/user/self/hosting/$HOSTING_ID/db"
     [ "$API_STATUS" = 200 ] || api_fail "Listing databases"
-    printf '%s' "$API_BODY" | jq -r '.[] | select(.deleted | not) | [.dbName, .dbType, (.note // "")] | @tsv'
+    list="$(items)" || exit 1
+    printf '%s' "$list" | jq -r '.[] | select(.deleted | not) | [.dbName, .dbType, (.note // "")] | @tsv'
     ;;
 
   exists)
-    [ -n "$(database_id "$name")" ] || exit 3
+    find_database "$name"
+    [ -n "$DATABASE_ID" ] || exit 3
     ;;
 
   create)
     require_env ACTIVE24_DOMAIN
     assert_match "$ACTIVE24_DOMAIN" '^[a-z0-9.-]+$' "ACTIVE24_DOMAIN"
-    [ -z "$(database_id "$name")" ] || die "Database $name already exists."
-    id="$(hosting_id)"
-    dir="$(work_dir)"
+    find_database "$name"
+    [ -z "$DATABASE_ID" ] || die "Database $name already exists."
+    ensure_work_dir
     # 40 random characters from a 62-letter alphabet. The database server is reachable from the internet.
     password="$(python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(40)))')"
+    [ "${#password}" = 40 ] || die "Could not generate a password."
     DB_NAME="$name" DB_PASSWORD="$password" DB_NOTE="${3:-Managed by active-drupal}" DB_TYPE="${ACTIVE24_DB_TYPE:-mariadb114}" \
       jq -n '{domain: env.ACTIVE24_DOMAIN, dbName: env.DB_NAME, dbUser: env.DB_NAME, dbPassword: env.DB_PASSWORD,
-              dbType: env.DB_TYPE, defaultCollation: "utf8mb4_general_ci", note: env.DB_NOTE}' > "$dir/body.json"
-    api POST "/v1/user/self/hosting/$id/db" "$dir/body.json"
-    rm -f "$dir/body.json"
+              dbType: env.DB_TYPE, defaultCollation: "utf8mb4_general_ci", note: env.DB_NOTE}' > "$WORK_DIR/body.json"
+    api POST "/v1/user/self/hosting/$HOSTING_ID/db" "$WORK_DIR/body.json"
+    rm -f "$WORK_DIR/body.json"
     [ "$API_STATUS" = 200 ] || [ "$API_STATUS" = 201 ] || api_fail "Creating database $name"
     DB_NAME="$name" DB_PASSWORD="$password" jq -cn '{name: env.DB_NAME, user: env.DB_NAME, password: env.DB_PASSWORD}'
     ;;
 
   delete)
-    db="$(database_id "$name")"
-    if [ -z "$db" ]; then
+    find_database "$name"
+    if [ -z "$DATABASE_ID" ]; then
       log "Database $name does not exist; nothing to delete." >&2
       exit 0
     fi
-    assert_match "$db" '^[0-9]+$' "database id"
-    id="$(hosting_id)"
-    api DELETE "/v1/user/self/hosting/$id/db/$db"
+    api DELETE "/v1/user/self/hosting/$HOSTING_ID/db/$DATABASE_ID"
     [ "$API_STATUS" = 200 ] || [ "$API_STATUS" = 204 ] || api_fail "Deleting database $name"
     log "Database $name deleted." >&2
-    ;;
-
-  *)
-    die "Usage: active24-db.sh list | exists NAME | create NAME [NOTE] | delete NAME"
     ;;
 esac

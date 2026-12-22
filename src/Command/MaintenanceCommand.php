@@ -36,7 +36,9 @@ final class MaintenanceCommand extends BaseCommand
         }
         $maintenance = $context->maintenance();
         if ($input->getOption('on')) {
-            $maintenance->enable($env, 'closed by hand');
+            if (!$maintenance->enable($env, 'closed by hand')) {
+                $context->info('It was closed already.');
+            }
         } elseif ($input->getOption('off')) {
             $maintenance->disable($env);
         }

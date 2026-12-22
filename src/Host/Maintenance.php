@@ -17,18 +17,38 @@ final class Maintenance
     {
     }
 
-    public function enable(string $env, string $reason): void
+    /**
+     * Closes the environment unless it is closed already.
+     *
+     * @return bool true when this call closed it. Only then may the caller reopen it:
+     *              a closure that was there before, for example one made by hand, stays.
+     */
+    public function enable(string $env, string $reason): bool
     {
         $file = $this->layout->maintenanceFile($env);
-        if (file_put_contents($file, $reason . "\n" . gmdate('Y-m-d\TH:i:s\Z') . "\n") === false) {
+        clearstatcache(true, $file);
+        // "x" creates the file and fails when it exists, so two operations cannot both own the closure.
+        $handle = @fopen($file, 'x');
+        if ($handle === false) {
+            if (is_file($file)) {
+                return false;
+            }
             throw new \RuntimeException(sprintf('Cannot close "%s" for maintenance (%s is not writable).', $env, $file));
         }
+        fwrite($handle, $reason . "\n" . gmdate('Y-m-d\TH:i:s\Z') . "\n");
+        fclose($handle);
         clearstatcache(true, $file);
+
+        return true;
     }
 
+    /**
+     * Reopens the environment. Operations call this only for a closure they made themselves.
+     */
     public function disable(string $env): void
     {
         $file = $this->layout->maintenanceFile($env);
+        clearstatcache(true, $file);
         if (is_file($file) && !unlink($file)) {
             throw new \RuntimeException(sprintf('Cannot reopen "%s": remove %s by hand.', $env, $file));
         }
