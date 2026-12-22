@@ -1,0 +1,20 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+// Locate the Composer autoloader: installed as a dependency, or run from a clone.
+$candidates = [
+    $GLOBALS['_composer_autoload_path'] ?? null,
+    __DIR__ . '/../../../autoload.php',
+    __DIR__ . '/../vendor/autoload.php',
+];
+foreach ($candidates as $candidate) {
+    if ($candidate !== null && is_file($candidate)) {
+        require_once $candidate;
+        exit((new ActiveDrupal\Application())->run());
+    }
+}
+
+fwrite(STDERR, "active-drupal: Composer autoloader not found. Run 'composer install' first.\n");
+exit(1);
