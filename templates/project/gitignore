@@ -7,6 +7,33 @@
 /web/libraries/
 /drush/Commands/contrib/
 
+# Written by Composer on every install (drupal/core-composer-scaffold).
+/.editorconfig
+/.gitattributes
+/recipes/README.txt
+/web/.csslintrc
+/web/.eslintignore
+/web/.eslintrc.json
+/web/.ht.router.php
+/web/.htaccess
+/web/INSTALL.txt
+/web/README.md
+/web/autoload.php
+/web/autoload_runtime.php
+/web/example.gitignore
+/web/index.php
+/web/robots.txt
+/web/update.php
+/web/modules/README.txt
+/web/profiles/README.txt
+/web/themes/README.txt
+/web/sites/README.txt
+/web/sites/development.services.yml
+/web/sites/example.settings.local.php
+/web/sites/example.sites.php
+/web/sites/default/default.services.yml
+/web/sites/default/default.settings.php
+
 # Uploaded and generated files.
 /web/sites/*/files/
 /web/sites/*/private/
