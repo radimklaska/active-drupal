@@ -20,6 +20,9 @@ class Shell
 {
     private OutputInterface $output;
 
+    /** @var list<string> values replaced by *** whenever a command line is printed */
+    private array $masked = [];
+
     public function __construct(?OutputInterface $output = null)
     {
         $this->output = $output ?? new NullOutput();
@@ -28,6 +31,16 @@ class Shell
     public function setOutput(OutputInterface $output): void
     {
         $this->output = $output;
+    }
+
+    /**
+     * Hides a value in printed command lines and error messages.
+     */
+    public function mask(string $value): void
+    {
+        if ($value !== '') {
+            $this->masked[] = $value;
+        }
     }
 
     /**
@@ -48,7 +61,7 @@ class Shell
         if ($stream) {
             $callback = function (string $type, string $buffer): void {
                 foreach (preg_split('/\R/', rtrim($buffer, "\r\n")) ?: [] as $line) {
-                    $this->output->writeln('  | ' . $line, OutputInterface::OUTPUT_RAW);
+                    $this->output->writeln('  | ' . str_replace($this->masked, '***', $line), OutputInterface::OUTPUT_RAW);
                 }
             };
         }
@@ -82,7 +95,7 @@ class Shell
                 "Command failed with exit code %d: %s%s",
                 $result->exitCode,
                 $this->describe($command),
-                $tail === '' ? '' : "\n" . $tail
+                $tail === '' ? '' : "\n" . str_replace($this->masked, '***', $tail)
             ), $result);
         }
 
@@ -94,9 +107,11 @@ class Shell
      */
     private function describe(array $command): string
     {
-        return implode(' ', array_map(
+        $line = implode(' ', array_map(
             static fn (string $argument): string => preg_match('#^[A-Za-z0-9_./:=@%+,-]+$#D', $argument) === 1 ? $argument : escapeshellarg($argument),
             $command
         ));
+
+        return str_replace($this->masked, '***', $line);
     }
 }

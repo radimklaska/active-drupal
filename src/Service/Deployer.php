@@ -1,0 +1,348 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ActiveDrupal\Service;
+
+use ActiveDrupal\Config\Environment;
+use ActiveDrupal\Config\ProjectConfig;
+use ActiveDrupal\Context;
+use ActiveDrupal\Host\Layout;
+use ActiveDrupal\Host\Lock;
+use ActiveDrupal\Host\ReleaseId;
+
+/**
+ * Puts an uploaded release live, and takes it back when that goes wrong.
+ */
+final class Deployer
+{
+    private const SETTINGS_MARKER = 'active-drupal/drupal/settings.php';
+
+    public function __construct(
+        private readonly Context $context,
+        private readonly EnvironmentManager $environments,
+        private readonly SmokeTest $smokeTest,
+    ) {
+    }
+
+    /**
+     * @param array<string, mixed> $input optional "database" and "protect" values for a new environment
+     *
+     * @throws DeployFailedException when the release did not go live; the previous release is back in place
+     */
+    public function deploy(string $env, string $release, array $input = []): void
+    {
+        $context = $this->context;
+        $layout = $context->layout();
+        $releaseDir = $layout->releaseDir($env, ReleaseId::assertValid($release));
+        $configFile = $releaseDir . '/' . ProjectConfig::FILE_NAME;
+        if (!is_file($configFile)) {
+            throw new DeployFailedException(sprintf('Release %s was not uploaded to %s (no %s found).', $release, $releaseDir, ProjectConfig::FILE_NAME));
+        }
+        $config = ProjectConfig::load($configFile);
+        $environment = $config->environment($env);
+        if (!$environment->hasRoute()) {
+            throw new DeployFailedException(sprintf('"%s" is an internal environment and cannot be deployed to.', $env));
+        }
+
+        $lock = Lock::acquire($layout->lockFile($env), 900, 'deploy ' . $release);
+        try {
+            $context->step(sprintf('Deploying release %s to "%s" (%s)', $release, $env, (string) $environment->url()));
+            if ($this->environments->ensure($config, $environment, $input)) {
+                $context->info(sprintf('Created environment "%s".', $env));
+            }
+            $releases = $context->releases();
+            if (($problems = $releases->problems($env, $release)) !== []) {
+                throw new DeployFailedException(implode("\n", $problems));
+            }
+            $this->prepareRelease($env, $releaseDir);
+
+            $data = $context->envData($env);
+            $db = $data['database'];
+            $database = $context->database($env);
+            $database->waitUntilReachable($db);
+            $drush = $context->drush($config);
+            $envFile = $layout->envFile($env);
+            $previous = $releases->current($env);
+            $state = $context->state($env);
+            $snapshot = null;
+
+            if ($database->hasDrupal($db)) {
+                $mode = 'update';
+                $snapshot = $layout->backupsDir($env) . '/predeploy-' . $release . '.sql.gz';
+                $context->step('Saving a database snapshot before the deploy');
+                $database->dump($db, $snapshot);
+                $this->rotate($layout->backupsDir($env), 'predeploy-', $config->int('backup.keep_predeploy', 3, 1, 20));
+            } else {
+                if ($database->tables($db) !== []) {
+                    $context->warn('The database holds tables but no complete Drupal site; starting from an empty database.');
+                    $database->dropAllTables($db);
+                }
+                $seed = $layout->sanitizedDump();
+                if (!$environment->isProduction() && is_file($seed) && (bool) $config->get('deploy.seed', true)) {
+                    $mode = 'seed';
+                    $context->step('New environment: loading the sanitized copy of production');
+                    $database->import($db, $seed);
+                } else {
+                    $mode = 'install';
+                }
+            }
+
+            $context->step('Switching the live release');
+            $releases->activate($env, $release);
+            $context->info($context->adapter($config)->linkRoute($environment, $layout->currentLink($env) . '/web'));
+
+            try {
+                if ($mode === 'install') {
+                    $this->install($config, $environment, $releaseDir, $envFile);
+                } else {
+                    $context->step('Running database updates and importing configuration (drush deploy)');
+                    $drush->mustRun($releaseDir, $envFile, $environment->url(), ['deploy', '--yes']);
+                }
+                $this->smoke($config, $environment, $data, $release);
+            } catch (\Throwable $e) {
+                $context->output->writeln('<error>The deploy failed: ' . $this->firstLine($e->getMessage()) . '</error>');
+                $restored = $this->recover($config, $environment, $previous, $snapshot, $mode);
+                $state->addDeployment([
+                    'release' => $release,
+                    'result' => $restored ? 'rolled-back' : 'failed',
+                    'mode' => $mode,
+                    'previous' => $previous,
+                    'error' => $this->firstLine($e->getMessage()),
+                ])->save();
+
+                throw new DeployFailedException(
+                    $e->getMessage() . "\n" . ($restored
+                        ? sprintf('Rolled back: "%s" is serving release %s again.', $env, (string) $previous)
+                        : 'There was no earlier release to roll back to.'),
+                    0,
+                    $e
+                );
+            }
+
+            $state->addDeployment(['release' => $release, 'result' => 'ok', 'mode' => $mode, 'previous' => $previous] + $this->releaseInfo($releaseDir))
+                ->set('last_activity', \ActiveDrupal\Host\State::now())
+                ->save();
+            $removed = $releases->prune($env, $config->int('deploy.keep_releases', 3, 1, 20), [$previous]);
+            if ($removed !== []) {
+                $context->info('Removed old releases: ' . implode(', ', $removed));
+            }
+            $context->step(sprintf('Release %s is live on %s', $release, (string) $environment->url()));
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Switches an environment back to an earlier release.
+     */
+    public function rollback(string $env, ?string $to = null, bool $withDatabase = false): string
+    {
+        $context = $this->context;
+        $layout = $context->layout();
+        $config = $context->configFor($env);
+        $environment = $config->environment($env);
+        $lock = Lock::acquire($layout->lockFile($env), 900, 'rollback');
+        try {
+            $releases = $context->releases();
+            $current = $releases->current($env);
+            if ($current === null) {
+                throw new \RuntimeException(sprintf('Environment "%s" has no live release.', $env));
+            }
+            $state = $context->state($env);
+            $target = $to !== null ? ReleaseId::assertValid($to) : $state->previousSuccessful($current);
+            if ($target === null) {
+                $older = array_values(array_filter($releases->all($env), static fn (string $id): bool => strcmp($id, $current) < 0));
+                $target = $older === [] ? null : end($older);
+            }
+            if ($target === null || $target === $current || !is_dir($layout->releaseDir($env, $target))) {
+                throw new \RuntimeException(sprintf('No earlier release to roll back to. Available: %s.', implode(', ', $releases->all($env))));
+            }
+            $data = $context->envData($env);
+            $context->step(sprintf('Rolling "%s" back from %s to %s', $env, $current, $target));
+            if ($withDatabase) {
+                $snapshot = $layout->backupsDir($env) . '/predeploy-' . $current . '.sql.gz';
+                if (!is_file($snapshot)) {
+                    throw new \RuntimeException(sprintf('No database snapshot from before release %s was found, so the database cannot be taken back.', $current));
+                }
+                $database = $context->database($env);
+                $database->dump($data['database'], $layout->backupsDir($env) . '/prerollback-' . gmdate('Ymd-His') . '.sql.gz');
+                $this->rotate($layout->backupsDir($env), 'prerollback-', 2);
+                $releases->activate($env, $target);
+                $context->step('Restoring the database snapshot taken before the newer release');
+                $database->dropAllTables($data['database']);
+                $database->import($data['database'], $snapshot);
+            } else {
+                $releases->activate($env, $target);
+            }
+            $context->drush($config)->mustRun($layout->releaseDir($env, $target), $layout->envFile($env), $environment->url(), ['cache:rebuild']);
+            $this->smoke($config, $environment, $data, $target);
+            $state->addDeployment(['release' => $target, 'result' => 'ok', 'mode' => 'rollback', 'previous' => $current])->save();
+            $context->step(sprintf('"%s" is serving release %s', $env, $target));
+
+            return $target;
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function prepareRelease(string $env, string $releaseDir): void
+    {
+        $layout = $this->context->layout();
+        $default = $releaseDir . '/web/sites/default';
+        if (!is_dir($default)) {
+            throw new DeployFailedException('The release has no web/sites/default directory.');
+        }
+        @chmod($default, 0755);
+        $settings = $default . '/settings.php';
+        if (!is_file($settings) || !str_contains((string) file_get_contents($settings), self::SETTINGS_MARKER)) {
+            throw new DeployFailedException(
+                "web/sites/default/settings.php must be committed and must include the active-drupal settings. Add this at its end:\n\n"
+                . "  \$active_drupal_settings = \$app_root . '/../vendor/radimklaska/" . self::SETTINGS_MARKER . "';\n"
+                . "  if (file_exists(\$active_drupal_settings)) {\n    include \$active_drupal_settings;\n  }\n"
+            );
+        }
+        $link = $default . '/files';
+        $target = Layout::relativePath($default, $layout->publicFilesDir($env));
+        if (is_link($link)) {
+            if (readlink($link) === $target) {
+                return;
+            }
+            unlink($link);
+        } elseif (is_dir($link)) {
+            $content = array_diff(scandir($link) ?: [], ['.', '..', '.htaccess', '.gitkeep', '.gitignore']);
+            if ($content !== []) {
+                throw new DeployFailedException('web/sites/default/files in the release is not empty. Uploaded files live outside releases; leave that directory out of the build.');
+            }
+            $this->context->releases()->removeTree($link);
+        }
+        if (!symlink($target, $link)) {
+            throw new DeployFailedException(sprintf('Cannot link %s to the environment\'s files directory.', $link));
+        }
+    }
+
+    private function install(ProjectConfig $config, Environment $environment, string $releaseDir, string $envFile): void
+    {
+        $context = $this->context;
+        $drush = $context->drush($config);
+        $arguments = $config->stringList('deploy.install.arguments');
+        if ($arguments === []) {
+            $arguments = ['--existing-config'];
+        }
+        $context->step('Empty database: installing the site (drush site:install ' . implode(' ', $arguments) . ')');
+        // The administrator password is random and never shown; log in with one-time links (drush user:login).
+        $context->shell()->mask($password = Secrets::token(32));
+        $drush->mustRun($releaseDir, $envFile, $environment->url(), array_merge(
+            ['site:install'],
+            $arguments,
+            ['--account-name=' . (string) $config->get('deploy.install.account', 'admin'), '--account-pass=' . $password, '--yes']
+        ));
+        foreach ($config->stringList('deploy.install.post') as $step) {
+            $words = str_getcsv(trim($step), ' ', '"', '\\');
+            if (($words[0] ?? '') !== 'drush' || count($words) < 2) {
+                throw new DeployFailedException(sprintf('"deploy.install.post" entries must be Drush commands starting with "drush", got: %s', $step));
+            }
+            $context->step('After install: ' . $step);
+            $drush->mustRun($releaseDir, $envFile, $environment->url(), array_values(array_map('strval', array_slice($words, 1))));
+        }
+        $drush->mustRun($releaseDir, $envFile, $environment->url(), ['cache:rebuild']);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function smoke(ProjectConfig $config, Environment $environment, array $data, string $release): void
+    {
+        if (!(bool) $config->get('deploy.smoke.enabled', true)) {
+            return;
+        }
+        $path = (string) $config->get('deploy.smoke.path', '/');
+        $url = $environment->url() . '/' . ltrim($path, '/');
+        $url .= (str_contains($url, '?') ? '&' : '?') . 'active-drupal-check=' . substr($release, -7);
+        $auth = isset($data['protect']['user'], $data['protect']['password'])
+            ? ['user' => (string) $data['protect']['user'], 'password' => (string) $data['protect']['password']]
+            : null;
+        $this->context->step('Checking that the site answers');
+        $problem = $this->smokeTest->check(
+            $url,
+            $auth,
+            $config->int('deploy.smoke.status', 200, 100, 599),
+            (string) $config->get('deploy.smoke.contains', ''),
+            $config->int('deploy.smoke.attempts', 5, 1, 20),
+            (bool) $config->get('deploy.smoke.verify_tls', true),
+        );
+        if ($problem !== null) {
+            throw new \RuntimeException('Smoke test failed. ' . $problem);
+        }
+    }
+
+    /**
+     * @return bool true when an earlier release is live again
+     */
+    private function recover(ProjectConfig $config, Environment $environment, ?string $previous, ?string $snapshot, string $mode): bool
+    {
+        $context = $this->context;
+        $layout = $context->layout();
+        $env = $environment->name;
+        try {
+            $database = $context->database($env);
+            $db = $context->envData($env)['database'];
+            if ($previous === null) {
+                // Nothing was live before. Empty the database so that the next attempt starts clean.
+                $database->dropAllTables($db);
+
+                return false;
+            }
+            $context->step(sprintf('Rolling back to release %s', $previous));
+            $context->releases()->activate($env, $previous);
+            if ($snapshot !== null && is_file($snapshot)) {
+                $context->step('Restoring the database snapshot taken before the deploy');
+                $database->dropAllTables($db);
+                $database->import($db, $snapshot);
+            } elseif ($mode !== 'update') {
+                $database->dropAllTables($db);
+            }
+            $context->drush($config)->run($layout->releaseDir($env, $previous), $layout->envFile($env), $environment->url(), ['cache:rebuild']);
+
+            return true;
+        } catch (\Throwable $e) {
+            $context->output->writeln('<error>The rollback itself failed: ' . $this->firstLine($e->getMessage()) . '</error>');
+
+            return false;
+        }
+    }
+
+    /**
+     * Keeps the newest $keep files with the given prefix and deletes the rest.
+     */
+    public function rotate(string $directory, string $prefix, int $keep): void
+    {
+        $files = glob($directory . '/' . $prefix . '*') ?: [];
+        usort($files, static fn (string $a, string $b): int => (filemtime($a) <=> filemtime($b)) ?: strcmp($a, $b));
+        foreach (array_slice($files, 0, max(0, count($files) - $keep)) as $file) {
+            @unlink($file);
+        }
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function releaseInfo(string $releaseDir): array
+    {
+        $file = $releaseDir . '/.release.json';
+        $info = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+        $result = [];
+        foreach (['commit', 'ref'] as $key) {
+            if (is_array($info) && isset($info[$key]) && is_string($info[$key])) {
+                $result[$key] = substr($info[$key], 0, 200);
+            }
+        }
+
+        return $result;
+    }
+
+    private function firstLine(string $message): string
+    {
+        return substr(trim((string) strtok($message, "\n")), 0, 500);
+    }
+}
