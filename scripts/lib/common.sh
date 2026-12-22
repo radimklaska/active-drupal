@@ -61,13 +61,18 @@ trap _common_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# True when the value is safe to place into a remote command line as one word.
-is_safe_word() {
-  [[ "$1" =~ ^[A-Za-z0-9._/:=@+,-]+$ ]] && [[ "$1" != -* ]] && [[ "$1" != *..* ]]
+# True when the value may be used as a word of a remote command: no spaces,
+# quotes, dollars or other characters a shell would interpret.
+is_plain_word() {
+  [[ "$1" =~ ^[A-Za-z0-9._/:=@+,-]+$ ]]
 }
 
+# For values that come from outside (the plan, workflow inputs): additionally
+# they must not look like an option or walk up the directory tree.
 assert_safe_word() {
-  is_safe_word "$1" || die "Refusing to use an unexpected value in a remote command: ${2:-value}"
+  if ! is_plain_word "$1" || [[ "$1" == -* ]] || [[ "$1" == *..* ]]; then
+    die "Refusing to use an unexpected value in a remote command: ${2:-value}"
+  fi
 }
 
 assert_match() {
@@ -79,43 +84,46 @@ assert_match() {
 ssh_setup() {
   need ssh
   require_env DEPLOY_SSH_HOST DEPLOY_SSH_USER DEPLOY_SSH_KEY DEPLOY_SSH_KNOWN_HOSTS
-  local port="${DEPLOY_SSH_PORT:-22}" dir
-  ensure_work_dir
+  local port="${DEPLOY_SSH_PORT:-22}"
   assert_match "$DEPLOY_SSH_HOST" '^[A-Za-z0-9.-]+$' "DEPLOY_SSH_HOST"
   assert_match "$DEPLOY_SSH_USER" '^[A-Za-z0-9._-]+$' "DEPLOY_SSH_USER"
   assert_match "$port" '^[0-9]{1,5}$' "DEPLOY_SSH_PORT"
-  dir="$WORK_DIR"
-  (umask 077 && printf '%s\n' "$DEPLOY_SSH_KEY" > "$dir/ssh_key" && printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$dir/known_hosts")
+  ensure_work_dir
+  assert_match "$WORK_DIR" '^[A-Za-z0-9._/-]+$' "temporary directory path"
+  (umask 077 && printf '%s\n' "$DEPLOY_SSH_KEY" > "$WORK_DIR/ssh_key" && printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$WORK_DIR/known_hosts")
   SSH_TARGET="$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST"
   SSH_OPTIONS=(
-    -p "$port" -i "$dir/ssh_key"
+    -p "$port" -i "$WORK_DIR/ssh_key"
     -o IdentitiesOnly=yes -o BatchMode=yes
-    -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$dir/known_hosts" -o GlobalKnownHostsFile=/dev/null
+    -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$WORK_DIR/known_hosts" -o GlobalKnownHostsFile=/dev/null
     -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o LogLevel=ERROR
   )
 }
 
-# Runs a command on the host. Every word is checked, then sent as it is.
+# Runs a command on the host. The words are joined as they are, so each must be
+# plain; values from outside are checked with assert_safe_word by the caller.
+# Standard input is passed on: add </dev/null when the command reads none.
 remote() {
   local word line=""
   for word in "$@"; do
-    assert_safe_word "$word" "command word"
+    is_plain_word "$word" || die "Refusing to send an unexpected word to the host."
     line+="$word "
   done
   # shellcheck disable=SC2029 # The command line is built here on purpose, from checked words only.
   ssh "${SSH_OPTIONS[@]}" "$SSH_TARGET" "$line"
 }
 
-# Runs a script on the host: the script comes from standard input of this
-# function, its arguments are checked words.
+# Runs a shell script on the host. The script is the first argument, a fixed
+# text from this toolkit; the remaining arguments reach it as $1, $2, ...
 remote_script() {
-  local word line="bash -s --"
+  local script="$1" word line="bash -s --"
+  shift
   for word in "$@"; do
     assert_safe_word "$word" "script argument"
     line+=" $word"
   done
   # shellcheck disable=SC2029 # As above.
-  ssh "${SSH_OPTIONS[@]}" "$SSH_TARGET" "$line"
+  printf '%s\n' "$script" | ssh "${SSH_OPTIONS[@]}" "$SSH_TARGET" "$line"
 }
 
 # Reads one value from the plan. usage: plan_get FILE JQ_PATH
@@ -144,9 +152,8 @@ plan_load() {
   PLAN_PRODUCTION="$(plan_get "$file" .production)"
   PLAN_ROOT="$(plan_get "$file" .paths.project_root)"
   PLAN_PROVISION="$(plan_get "$file" .database.provision)"
-  PLAN_DB_NAME="$(plan_get "$file" .database.name)"
+  PLAN_DB_PREFIX="$(plan_get "$file" .database.prefix)"
   PLAN_DB_TYPE="$(plan_get "$file" .database.type)"
-  PLAN_SCRATCH_DB="$(plan_get "$file" .scratch_database.name)"
   PLAN_PROTECT="$(jq -r '.protect == true' "$file")"
   PLAN_PREVIEWS_MAX="$(plan_get "$file" .previews.max)"
   PLAN_PREVIEWS_TTL="$(plan_get "$file" .previews.ttl_days)"
@@ -162,9 +169,8 @@ plan_load() {
   assert_match "$PLAN_PHP" '^[A-Za-z0-9._/-]+$' "PHP command in the plan"
   assert_match "$PLAN_ROOT" '^[A-Za-z0-9._/-]+$' "project directory in the plan"
   assert_match "$PLAN_PROVISION" '^(active24|manual)$' "database provisioning mode in the plan"
-  assert_match "$PLAN_DB_NAME" '^[A-Za-z0-9_]{1,64}$' "database name in the plan"
+  assert_match "$PLAN_DB_PREFIX" '^[A-Za-z0-9_]{1,40}$' "database prefix in the plan"
   assert_match "$PLAN_DB_TYPE" '^[a-z0-9]+$' "database type in the plan"
-  [ -z "$PLAN_SCRATCH_DB" ] || assert_match "$PLAN_SCRATCH_DB" '^[A-Za-z0-9_]{1,64}$' "scratch database name in the plan"
   [ -z "$PLAN_PRODUCTION" ] || assert_match "$PLAN_PRODUCTION" '^[a-z][a-z0-9]*(-[a-z0-9]+)*$' "production environment in the plan"
   assert_match "${PLAN_PREVIEWS_MAX:-0}" '^[0-9]+$' "preview limit in the plan"
   assert_match "${PLAN_PREVIEWS_TTL:-0}" '^[0-9]+$' "preview lifetime in the plan"

@@ -1,0 +1,102 @@
+# Runs one maintenance operation on the host: backup, restore, sanitize, sync,
+# rollback, cron, status and so on. See scripts/runner-operation.sh for the list.
+name: Run an operation
+
+on:
+  workflow_call:
+    inputs:
+      operation:
+        description: 'One of: status, databases, backup, backups, restore, sanitize, sync, rollback, rollback-with-database, cron, maintenance-on, maintenance-off.'
+        type: string
+        required: true
+      environment:
+        description: Environment the operation is for.
+        type: string
+        required: true
+      argument:
+        description: 'Optional: a backup id for "restore", a release id for "rollback", "files" for "sync".'
+        type: string
+        default: ''
+      confirm:
+        description: Operations that replace data run only when this holds the name of the environment.
+        type: string
+        default: ''
+      config-ref:
+        description: Branch, tag or commit to read active-drupal.yml from. Default is the default branch.
+        type: string
+        default: ''
+      working-directory:
+        description: Directory of the Drupal project inside the repository.
+        type: string
+        default: '.'
+      github-environment:
+        description: Optional GitHub environment for the job, for example to require an approval.
+        type: string
+        default: ''
+      toolkit-ref:
+        description: Branch, tag or commit of radimklaska/active-drupal to use. Use the ref you call this workflow with.
+        type: string
+        default: main
+    secrets:
+      DEPLOY_SSH_HOST:
+        required: true
+      DEPLOY_SSH_USER:
+        required: true
+      DEPLOY_SSH_KEY:
+        required: true
+      DEPLOY_SSH_KNOWN_HOSTS:
+        required: true
+      DEPLOY_SSH_PORT:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  operation:
+    name: ${{ inputs.operation }} (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ${{ inputs.github-environment }}
+    permissions:
+      contents: read
+    concurrency:
+      group: active-drupal-${{ github.repository }}-${{ inputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - name: Read the project configuration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.config-ref || github.event.repository.default_branch }}
+          sparse-checkout: ${{ inputs.working-directory == '.' && 'active-drupal.yml' || format('{0}/active-drupal.yml', inputs.working-directory) }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Get the toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: radimklaska/active-drupal
+          ref: ${{ inputs.toolkit-ref }}
+          path: .active-drupal-toolkit
+          persist-credentials: false
+
+      - name: Describe the environment
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          ACTIVE_DRUPAL_PROJECT_DIR: ${{ github.workspace }}/${{ inputs.working-directory }}
+        run: |
+          set -euo pipefail
+          composer install --no-dev --no-interaction --no-progress --no-scripts --no-plugins --working-dir=.active-drupal-toolkit
+          php .active-drupal-toolkit/bin/active-drupal release:plan "$ENVIRONMENT" > "$RUNNER_TEMP/plan.json"
+
+      - name: Run the operation
+        env:
+          OPERATION: ${{ inputs.operation }}
+          ARGUMENT: ${{ inputs.argument }}
+          CONFIRM: ${{ inputs.confirm }}
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: .active-drupal-toolkit/scripts/runner-operation.sh "$OPERATION" "$RUNNER_TEMP/plan.json" "$ARGUMENT"

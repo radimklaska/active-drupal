@@ -1,0 +1,127 @@
+# Checks a Drupal project that uses active-drupal: Composer files, PHP syntax,
+# the active-drupal configuration and, optionally, that the site installs from
+# its exported configuration. Needs no secrets, so it is safe for pull requests
+# from forks.
+name: Project checks
+
+on:
+  workflow_call:
+    inputs:
+      php-version:
+        description: PHP version to check with. Use the version the host runs.
+        type: string
+        default: '8.4'
+      working-directory:
+        description: Directory of the Drupal project inside the repository.
+        type: string
+        default: '.'
+      install-test:
+        description: Install the site from the exported configuration in a throwaway database.
+        type: boolean
+        default: true
+      lint-paths:
+        description: Space-separated directories with the project's own PHP code.
+        type: string
+        default: 'web/modules/custom web/themes/custom web/profiles/custom scripts'
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    services:
+      database:
+        image: mariadb:11.4
+        env:
+          MARIADB_DATABASE: drupal
+          MARIADB_USER: drupal
+          MARIADB_PASSWORD: drupal
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ inputs.php-version }}
+          tools: composer:v2
+          coverage: none
+
+      - name: Validate the Composer files
+        run: composer validate --no-check-publish
+
+      - name: Find the Composer cache
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Composer downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ inputs.php-version }}-${{ hashFiles(format('{0}/composer.lock', inputs.working-directory)) }}
+          restore-keys: composer-${{ runner.os }}-${{ inputs.php-version }}-
+
+      - name: Install dependencies
+        run: composer install --no-dev --prefer-dist --no-interaction --no-progress
+
+      - name: Look for known vulnerabilities in dependencies
+        run: composer audit --locked --no-dev
+
+      - name: Check PHP syntax of the project's own code
+        env:
+          LINT_PATHS: ${{ inputs.lint-paths }}
+        run: |
+          set -euo pipefail
+          status=0
+          for path in $LINT_PATHS; do
+            [ -d "$path" ] || continue
+            while IFS= read -r -d '' file; do
+              php -l "$file" > /dev/null || status=1
+            done < <(find "$path" -type f \( -name '*.php' -o -name '*.module' -o -name '*.inc' -o -name '*.install' -o -name '*.theme' -o -name '*.profile' \) -print0)
+          done
+          exit "$status"
+
+      - name: Check the active-drupal setup
+        run: |
+          set -euo pipefail
+          # Every declared environment must resolve; a preview name too, when previews are on.
+          vendor/bin/active-drupal release:plan --commit="$(git rev-parse HEAD)" > "$RUNNER_TEMP/plan.json"
+          jq '{project, environment, url, php, database: .database.provision, previews}' "$RUNNER_TEMP/plan.json"
+          if [ "$(jq -r '.previews.enabled' "$RUNNER_TEMP/plan.json")" = true ]; then
+            vendor/bin/active-drupal release:plan pr-1 > /dev/null
+          fi
+          grep -q 'active-drupal/drupal/settings.php' web/sites/default/settings.php \
+            || { echo "::error::web/sites/default/settings.php does not include the active-drupal settings."; exit 1; }
+          grep -q 'active-drupal release handover' web/index.php \
+            || { echo "::error::web/index.php lacks the release handover block. Add radimklaska/active-drupal to extra.drupal-scaffold.allowed-packages."; exit 1; }
+
+      - name: Install the site from its exported configuration
+        if: ${{ inputs.install-test }}
+        run: |
+          set -euo pipefail
+          vendor/bin/drush site:install --existing-config --yes \
+            --db-url=mysql://drupal:drupal@127.0.0.1:3306/drupal --account-pass="$(openssl rand -hex 16)"
+          vendor/bin/drush status --fields=drupal-version,bootstrap,db-status
+          # After a clean install nothing may differ from the exported configuration.
+          differences="$(vendor/bin/drush config:status --format=list 2>/dev/null || true)"
+          if [ -n "$differences" ]; then
+            echo "::error::The active configuration differs from config/sync after an install. Export the configuration again."
+            vendor/bin/drush config:status
+            exit 1
+          fi

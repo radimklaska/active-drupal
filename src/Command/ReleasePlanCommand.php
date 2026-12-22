@@ -31,7 +31,7 @@ final class ReleasePlanCommand extends BaseCommand
     protected function configure(): void
     {
         $this
-            ->addArgument('environment', InputArgument::REQUIRED, 'Environment name, e.g. prod, dev or pr-12')
+            ->addArgument('environment', InputArgument::OPTIONAL, 'Environment name, e.g. prod, dev or pr-12. Default: production, or the first declared environment')
             ->addOption('commit', null, InputOption::VALUE_REQUIRED, 'Git commit hash the release is built from; without it only the environment is described')
             ->addOption('ref', null, InputOption::VALUE_REQUIRED, 'Git branch or tag name, for the record', '')
             ->addOption('release', null, InputOption::VALUE_REQUIRED, 'Release id; made from the current time and the commit when omitted')
@@ -43,7 +43,11 @@ final class ReleasePlanCommand extends BaseCommand
     {
         $context = $this->context($output);
         $config = $context->config();
-        $environment = $config->environment((string) $input->getArgument('environment'));
+        $name = $input->getArgument('environment');
+        if (!is_string($name) || $name === '') {
+            $name = $config->productionEnvironment() ?? ($config->declaredEnvironments()[0] ?? '');
+        }
+        $environment = $config->environment($name);
         if (!$environment->hasRoute()) {
             throw new \RuntimeException(sprintf('"%s" is an internal environment and cannot be deployed to.', $environment->name));
         }
@@ -74,15 +78,6 @@ final class ReleasePlanCommand extends BaseCommand
             }
             $excludes[] = './' . $pattern;
         }
-        $needsScratch = (bool) $config->get('sanitize.enabled', true) && $config->productionEnvironment() !== null;
-        $database = static fn (Environment $e): array => [
-            'name' => $e->databaseName,
-            'user' => $e->databaseName,
-            'host' => $config->databaseHost,
-            'port' => $config->databasePort,
-            'type' => $config->databaseType,
-        ];
-
         $plan = [
             'project' => $config->project,
             'environment' => $environment->name,
@@ -101,8 +96,14 @@ final class ReleasePlanCommand extends BaseCommand
             ],
             'link_dest' => $linkDest,
             'excludes' => array_values(array_unique($excludes)),
-            'database' => ['provision' => $config->databaseProvision] + $database($environment),
-            'scratch_database' => $needsScratch ? $database($config->environment(EnvironmentName::SCRATCH)) : null,
+            // Which databases have to be created is decided on the host ("env:preflight").
+            'database' => [
+                'provision' => $config->databaseProvision,
+                'prefix' => $config->databasePrefix,
+                'host' => $config->databaseHost,
+                'port' => $config->databasePort,
+                'type' => $config->databaseType,
+            ],
             'protect' => !$environment->isProduction() && (bool) $config->get('protect.enabled', true),
             'domain' => $config->domain,
             'production' => $config->productionEnvironment(),

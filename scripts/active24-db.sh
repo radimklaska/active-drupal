@@ -7,6 +7,10 @@
 #   active24-db.sh create NAME [NOTE]     prints {"name","user","password"} as JSON
 #   active24-db.sh delete NAME
 #
+# Note: the provider keeps the name of a deleted database reserved. A database
+# with the same name cannot be created again, so delete only what is no longer
+# needed under that name.
+#
 # Environment:
 #   ACTIVE24_API_KEY, ACTIVE24_API_SECRET   API access of the account (required)
 #   ACTIVE24_DOMAIN                          domain the hosting serves (required for "create")
@@ -61,8 +65,17 @@ print(hmac.new(os.environ["ACTIVE24_API_SECRET"].encode(), os.environ["A24_MESSA
 # Stops with the provider's message, which is free of secrets, but never with the request.
 api_fail() {
   local what="$1" message
-  message="$(printf '%s' "$API_BODY" | jq -r '(.message // .error // .detail // empty) | tostring' 2>/dev/null | head -c 300 || true)"
+  message="$(printf '%s' "$API_BODY" | jq -r '
+    [(.message // empty), (.error // empty), (.detail // empty),
+     (if (.errors | type) == "object" then (.errors | to_entries[] | "\(.key): \(.value | if type == "array" then join(", ") else tostring end)") else empty end)]
+    | map(tostring) | join("; ")' 2>/dev/null | head -c 300 || true)"
   die "$what failed (HTTP $API_STATUS)${message:+: $message}"
+}
+
+# The provider answers some failed changes with HTTP 200 and says so in the body.
+api_succeeded() {
+  [ "$API_STATUS" = 200 ] || [ "$API_STATUS" = 201 ] || [ "$API_STATUS" = 204 ] || return 1
+  [ "$(printf '%s' "$API_BODY" | jq -r 'if type == "object" and has("status") then .status else "success" end' 2>/dev/null)" = success ]
 }
 
 # Lists come either as an array or wrapped as {"items": [...]}.
@@ -134,7 +147,10 @@ case "$command" in
               dbType: env.DB_TYPE, defaultCollation: "utf8mb4_general_ci", note: env.DB_NOTE}' > "$WORK_DIR/body.json"
     api POST "/v1/user/self/hosting/$HOSTING_ID/db" "$WORK_DIR/body.json"
     rm -f "$WORK_DIR/body.json"
-    [ "$API_STATUS" = 200 ] || [ "$API_STATUS" = 201 ] || api_fail "Creating database $name"
+    api_succeeded || api_fail "Creating database $name"
+    # Believe the list, not the answer: the database must be there now.
+    find_database "$name"
+    [ -n "$DATABASE_ID" ] || die "The provider accepted the request, but database $name does not exist."
     DB_NAME="$name" DB_PASSWORD="$password" jq -cn '{name: env.DB_NAME, user: env.DB_NAME, password: env.DB_PASSWORD}'
     ;;
 
@@ -145,7 +161,7 @@ case "$command" in
       exit 0
     fi
     api DELETE "/v1/user/self/hosting/$HOSTING_ID/db/$DATABASE_ID"
-    [ "$API_STATUS" = 200 ] || [ "$API_STATUS" = 204 ] || api_fail "Deleting database $name"
+    api_succeeded || api_fail "Deleting database $name"
     log "Database $name deleted." >&2
     ;;
 esac

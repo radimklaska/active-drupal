@@ -1,0 +1,94 @@
+# Configuration of active-drupal for this project.
+# Reference: https://github.com/radimklaska/active-drupal/wiki/Configuration
+#
+# This file is public when the repository is. Secrets do not belong here:
+# they live in the repository secrets and on the host.
+
+# Short name of the project. It names the directory on the host.
+project: __PROJECT__
+
+# Domain of the production site. Other environments are served from
+# subdomains: dev.__DOMAIN__, pr-12.__DOMAIN__, ...
+domain: __DOMAIN__
+
+host:
+  # active24: Active24 shared hosting. generic: any host with SSH; you point
+  # the web server at <root>/<project>/envs/<environment>/current/web yourself.
+  adapter: active24
+  # Command that runs PHP on the host's command line. Use the version the
+  # web server runs, for example php8.4.
+  php: php
+  # Where the project lives on the host, relative to the home directory.
+  # root: active-drupal
+  # Size of the hosting plan. With it, "status" and the watchdog can warn
+  # before the disk is full.
+  # disk_limit_mb: 5000
+
+environments:
+  prod:
+    type: production
+  dev:
+    type: development
+
+# A preview environment per pull request: pr-<number>.__DOMAIN__
+previews:
+  enabled: true
+  # How many previews may exist at once. Each uses one database.
+  max: 3
+  # A preview that saw no deploy for this many days is removed.
+  ttl_days: 14
+
+database:
+  # Host name of the database server, as the hosting panel shows it.
+  host: localhost
+  port: 3306
+  # active24: the deploy workflow creates databases through the Active24 API.
+  # manual: you create them and register them on the host.
+  # provision: active24
+  # Product name of the database at Active24.
+  # type: mariadb114
+  # Database names start with this. Default: the project name.
+  # prefix: __PROJECT__
+
+deploy:
+  # Releases kept on the host for a quick rollback.
+  keep_releases: 3
+  # New environments other than production start from a sanitized copy of
+  # production when there is one. Set to false to install them fresh.
+  seed: true
+  install:
+    # How an empty database becomes a site (arguments of "drush site:install").
+    arguments: ['--existing-config']
+    # Drush commands to run after a fresh install, for example to create content.
+    post: []
+  smoke:
+    # After each deploy the site must answer this request, or the deploy is rolled back.
+    path: /
+    status: 200
+    # contains: 'Some text that is always on the page'
+
+backup:
+  enabled: true
+  # When the scheduled production backup runs (cron syntax, time of the host).
+  schedule: '17 2 * * *'
+  retention:
+    last: 3
+    daily: 7
+    weekly: 4
+    monthly: 6
+  # A second copy outside the hosting, on S3-compatible storage such as
+  # Backblaze B2. See the wiki page "Backups" for the setup.
+  offsite:
+    enabled: false
+    # repository: 's3:https://s3.eu-central-003.backblazeb2.com/my-bucket/__PROJECT__'
+
+sanitize:
+  enabled: true
+  # When the sanitized copy of production is refreshed.
+  schedule: '47 2 * * *'
+  # Extra SQL to run on the copy, for data "drush sql:sanitize" does not know.
+  sql: []
+
+cron:
+  # When Drupal cron runs in production and development (false to turn it off).
+  drupal: '*/15 * * * *'

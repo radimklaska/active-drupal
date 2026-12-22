@@ -24,7 +24,7 @@ final class DeployTest extends TestCase
         $layout = $sandbox->layout;
         $release = $sandbox->upload('dev');
 
-        $code = $sandbox->deploy('dev', $release, $sandbox->newEnvironmentInput('dev'));
+        $code = $sandbox->deploy('dev', $release);
 
         self::assertSame(0, $code, $sandbox->lastOutput);
         self::assertSame($release, basename((string) readlink($layout->currentLink('dev'))));
@@ -41,7 +41,8 @@ final class DeployTest extends TestCase
         self::assertSame('https://dev.example.com', $env['url']);
         self::assertSame(['dev.example.com'], $env['hosts']);
         self::assertSame('https://example.com', $env['production_url']);
-        self::assertSame('pw-dev', $env['database']['password']);
+        self::assertSame('demo_dev', $env['database']['name']);
+        self::assertSame('pw-demo_dev', $env['database']['password']);
         self::assertSame('db.example.com', $env['database']['host']);
         self::assertGreaterThanOrEqual(40, strlen($env['hash_salt']));
         self::assertSame('demo', $env['protect']['user']);
@@ -61,7 +62,7 @@ final class DeployTest extends TestCase
         }
         self::assertNotNull($password);
         self::assertStringNotContainsString((string) $password, $sandbox->lastOutput);
-        self::assertStringNotContainsString('pw-dev', $sandbox->lastOutput);
+        self::assertStringNotContainsString('pw-demo_dev', $sandbox->lastOutput);
 
         // The smoke test used the environment's own credentials.
         self::assertCount(1, $sandbox->smoke->calls);
@@ -83,7 +84,7 @@ final class DeployTest extends TestCase
     {
         $sandbox = $this->sandbox();
         $first = $sandbox->upload('dev');
-        self::assertSame(0, $sandbox->deploy('dev', $first, $sandbox->newEnvironmentInput('dev')), $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->deploy('dev', $first), $sandbox->lastOutput);
         $second = $sandbox->upload('dev');
 
         self::assertSame(0, $sandbox->deploy('dev', $second), $sandbox->lastOutput);
@@ -94,14 +95,14 @@ final class DeployTest extends TestCase
         $db = EnvFile::read($sandbox->layout->envFile('dev'))['database'];
         self::assertContains('deployed ' . $second, $sandbox->database->content($db)['log']);
         // The credentials of an existing environment are kept as they are.
-        self::assertSame('pw-dev', $db['password']);
+        self::assertSame('pw-demo_dev', $db['password']);
     }
 
     public function testFailingUpdateRollsBackCodeAndDatabase(): void
     {
         $sandbox = $this->sandbox();
         $first = $sandbox->upload('dev');
-        $sandbox->deploy('dev', $first, $sandbox->newEnvironmentInput('dev'));
+        $sandbox->deploy('dev', $first);
         $db = EnvFile::read($sandbox->layout->envFile('dev'))['database'];
         $before = $sandbox->database->content($db);
         $broken = $sandbox->upload('dev', ['deploy']);
@@ -124,7 +125,7 @@ final class DeployTest extends TestCase
     {
         $sandbox = $this->sandbox();
         $first = $sandbox->upload('dev');
-        $sandbox->deploy('dev', $first, $sandbox->newEnvironmentInput('dev'));
+        $sandbox->deploy('dev', $first);
         $db = EnvFile::read($sandbox->layout->envFile('dev'))['database'];
         $before = $sandbox->database->content($db);
         $second = $sandbox->upload('dev');
@@ -146,7 +147,7 @@ final class DeployTest extends TestCase
         $sandbox = $this->sandbox();
         $release = $sandbox->upload('dev', ['site:install']);
 
-        $code = $sandbox->deploy('dev', $release, $sandbox->newEnvironmentInput('dev'));
+        $code = $sandbox->deploy('dev', $release);
 
         self::assertSame(1, $code);
         self::assertFalse(is_link($sandbox->layout->currentLink('dev')));
@@ -168,7 +169,7 @@ final class DeployTest extends TestCase
         $release = $sandbox->upload('dev');
         $sandbox->smoke->results = ['No answer'];
 
-        self::assertSame(1, $sandbox->deploy('dev', $release, $sandbox->newEnvironmentInput('dev')));
+        self::assertSame(1, $sandbox->deploy('dev', $release));
 
         self::assertFalse(is_link($sandbox->layout->currentLink('dev')));
         self::assertFalse(is_link($sandbox->home . '/example.com/sub/dev'));
@@ -180,7 +181,7 @@ final class DeployTest extends TestCase
         $sandbox = $this->sandbox();
         $release = $sandbox->upload('prod');
 
-        self::assertSame(0, $sandbox->deploy('prod', $release, $sandbox->newEnvironmentInput('prod')), $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->deploy('prod', $release), $sandbox->lastOutput);
 
         $route = $sandbox->home . '/example.com/web';
         self::assertSame('../active-drupal/demo/envs/prod/current/web', readlink($route));
@@ -200,7 +201,9 @@ final class DeployTest extends TestCase
         file_put_contents($dump, (string) gzencode((string) json_encode(['tables' => ['config', 'key_value', 'users_field_data'], 'log' => ['sanitized copy of production']])));
 
         $preview = $sandbox->upload('pr-7');
-        self::assertSame(0, $sandbox->deploy('pr-7', $preview, $sandbox->newEnvironmentInput('pr-7')), $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->deploy('pr-7', $preview), $sandbox->lastOutput);
+        // Previews use numbered databases of their own, not one per pull request.
+        self::assertSame('demo_preview_1', EnvFile::read($sandbox->layout->envFile('pr-7'))['database']['name']);
 
         $db = EnvFile::read($sandbox->layout->envFile('pr-7'))['database'];
         self::assertSame(['sanitized copy of production', 'deployed ' . $preview], $sandbox->database->content($db)['log']);
@@ -210,7 +213,7 @@ final class DeployTest extends TestCase
 
         // Production never starts from a copy.
         $production = $sandbox->upload('prod');
-        self::assertSame(0, $sandbox->deploy('prod', $production, $sandbox->newEnvironmentInput('prod')), $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->deploy('prod', $production), $sandbox->lastOutput);
         self::assertContains('prod:site:install', $sandbox->drushCommands());
     }
 
@@ -218,11 +221,11 @@ final class DeployTest extends TestCase
     {
         $sandbox = $this->sandbox(['previews' => ['max' => 2]]);
         foreach (['pr-1', 'pr-2'] as $env) {
-            self::assertSame(0, $sandbox->deploy($env, $sandbox->upload($env), $sandbox->newEnvironmentInput($env)), $sandbox->lastOutput);
+            self::assertSame(0, $sandbox->deploy($env, $sandbox->upload($env)), $sandbox->lastOutput);
         }
 
         $third = $sandbox->upload('pr-3');
-        self::assertSame(1, $sandbox->deploy('pr-3', $third, $sandbox->newEnvironmentInput('pr-3')));
+        self::assertSame(1, $sandbox->deploy('pr-3', $third));
         self::assertStringContainsString('limit of 2 preview environments', $sandbox->lastOutput);
         self::assertFalse(is_file($sandbox->layout->envFile('pr-3')));
 
@@ -236,7 +239,7 @@ final class DeployTest extends TestCase
         $releases = [];
         foreach (range(1, 4) as $i) {
             $releases[] = $release = $sandbox->upload('dev');
-            self::assertSame(0, $sandbox->deploy('dev', $release, $i === 1 ? $sandbox->newEnvironmentInput('dev') : null), $sandbox->lastOutput);
+            self::assertSame(0, $sandbox->deploy('dev', $release), $sandbox->lastOutput);
         }
 
         $kept = array_values(array_diff(scandir($sandbox->layout->releasesDir('dev')) ?: [], ['.', '..']));
@@ -251,32 +254,79 @@ final class DeployTest extends TestCase
         $release = $sandbox->upload('dev');
         file_put_contents($sandbox->layout->releaseDir('dev', $release) . '/web/sites/default/settings.php', "<?php\n");
 
-        self::assertSame(1, $sandbox->deploy('dev', $release, $sandbox->newEnvironmentInput('dev')));
+        self::assertSame(1, $sandbox->deploy('dev', $release));
         self::assertStringContainsString('must include the active-drupal settings', $sandbox->lastOutput);
         self::assertSame([], $sandbox->drushCommands());
     }
 
-    public function testNewEnvironmentWithoutDatabaseSettingsIsRefused(): void
+    public function testNewEnvironmentWithoutADatabaseIsRefused(): void
     {
         $sandbox = $this->sandbox();
         $release = $sandbox->upload('dev');
 
-        self::assertSame(1, $sandbox->deploy('dev', $release));
-        self::assertStringContainsString('has no database settings yet', $sandbox->lastOutput);
+        self::assertSame(1, $sandbox->deploy('dev', $release, null, false));
+        self::assertStringContainsString('There is no database for environment "dev" yet', $sandbox->lastOutput);
+        self::assertFalse(is_file($sandbox->layout->envFile('dev')));
     }
 
     public function testScratchEnvironmentIsCreatedAlongTheWay(): void
     {
         $sandbox = $this->sandbox();
         $release = $sandbox->upload('prod');
-        $settings = $sandbox->newEnvironmentInput('prod') + ['scratch' => $sandbox->newEnvironmentInput('scratch')];
+        self::assertSame(['demo_prod', 'demo_scratch'], $sandbox->provision('prod', $sandbox->layout->releaseDir('prod', $release)));
 
-        self::assertSame(0, $sandbox->deploy('prod', $release, $settings), $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->deploy('prod', $release, null, false), $sandbox->lastOutput);
 
         $scratch = EnvFile::read($sandbox->layout->envFile('scratch'));
         self::assertSame('scratch', $scratch['type']);
         self::assertSame('demo_scratch', $scratch['database']['name']);
         self::assertNull($scratch['url']);
         self::assertFalse(file_exists($sandbox->home . '/example.com/sub/scratch'));
+        // Nothing is asked for twice.
+        self::assertSame([], $sandbox->provision('prod', $sandbox->layout->releaseDir('prod', $release)));
+    }
+
+    public function testPreviewDatabasesAreReusedAndEmptiedBetweenPullRequests(): void
+    {
+        $sandbox = $this->sandbox(['previews' => ['max' => 2], 'sanitize' => ['enabled' => false]]);
+        $first = $sandbox->upload('pr-1');
+        self::assertSame(0, $sandbox->deploy('pr-1', $first), $sandbox->lastOutput);
+        $live = $sandbox->layout->releaseDir('pr-1', $first);
+        $second = $sandbox->upload('pr-2');
+        self::assertSame(0, $sandbox->deploy('pr-2', $second), $sandbox->lastOutput);
+        self::assertSame('demo_preview_1', EnvFile::read($sandbox->layout->envFile('pr-1'))['database']['name']);
+        self::assertSame('demo_preview_2', EnvFile::read($sandbox->layout->envFile('pr-2'))['database']['name']);
+        $database = EnvFile::read($sandbox->layout->envFile('pr-1'))['database'];
+
+        // Pull request 1 is closed: its database is emptied and stays registered.
+        self::assertSame(0, $sandbox->run($sandbox->layout->releaseDir('pr-2', $second), ['command' => 'env:destroy', 'environment' => 'pr-1', '--yes' => true]), $sandbox->lastOutput);
+        self::assertSame([], $sandbox->database->tables($database));
+
+        // The next pull request gets that database, and no new one is created for it.
+        $third = $sandbox->upload('pr-9');
+        self::assertSame([], $sandbox->provision('pr-9', $sandbox->layout->releaseDir('pr-9', $third)));
+        $sandbox->database->put($database, ['tables' => ['leftover'], 'log' => ['from somebody else']]);
+        self::assertSame(0, $sandbox->deploy('pr-9', $third), $sandbox->lastOutput);
+        $env = EnvFile::read($sandbox->layout->envFile('pr-9'));
+        self::assertSame('demo_preview_1', $env['database']['name']);
+        self::assertNotContains('leftover', $sandbox->database->tables($env['database']));
+        self::assertNotContains('from somebody else', $sandbox->database->content($env['database'])['log']);
+
+        self::assertSame(0, $sandbox->run($sandbox->layout->releaseDir('pr-9', $third), ['command' => 'database:list']), $sandbox->lastOutput);
+        self::assertMatchesRegularExpression('/demo_preview_1\s+\|\s+preview\s+\|\s+db\.example\.com\s+\|\s+pr-9/', $sandbox->lastOutput);
+        self::assertStringNotContainsString('pw-demo_preview_1', $sandbox->lastOutput);
+    }
+
+    public function testDatabaseNamesOutsideTheProjectAreNotRegistered(): void
+    {
+        $sandbox = $this->sandbox(['previews' => ['max' => 2]]);
+        $directory = $sandbox->layout->releaseDir('dev', $sandbox->upload('dev'));
+
+        foreach (['other_dev', 'demo_unknown', 'demo_preview_3', 'demo_dev; DROP', ''] as $name) {
+            self::assertSame(1, $sandbox->run($directory, ['command' => 'database:register'], (string) json_encode(['name' => $name, 'password' => 'x'])), $name);
+        }
+        self::assertSame(1, $sandbox->run($directory, ['command' => 'database:register'], (string) json_encode(['name' => 'demo_dev'])), 'A password is required');
+        self::assertSame(0, $sandbox->run($directory, ['command' => 'database:register'], (string) json_encode(['name' => 'demo_dev', 'password' => 'x'])), $sandbox->lastOutput);
+        self::assertSame('0600', substr(sprintf('%o', fileperms($sandbox->layout->databasePoolFile())), -4));
     }
 }

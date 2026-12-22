@@ -82,13 +82,24 @@ final class HostSandbox
     }
 
     /**
-     * Database settings as the workflow passes them for a new environment.
+     * Does what the deploy workflow does before a deploy: asks which databases are
+     * missing, "creates" them and registers their credentials.
      *
-     * @return array<string, mixed>
+     * @return list<string> names of the databases registered
      */
-    public function newEnvironmentInput(string $env): array
+    public function provision(string $env, string $projectDir): array
     {
-        return ['database' => ['name' => 'demo_' . str_replace('-', '_', $env), 'user' => 'demo_' . str_replace('-', '_', $env), 'password' => 'pw-' . $env]];
+        $this->run($projectDir, ['command' => 'env:preflight', 'environment' => $env]);
+        $answer = json_decode($this->lastOutput, true);
+        $registered = [];
+        foreach ([$answer['database'] ?? null, $answer['scratch_database'] ?? null] as $name) {
+            if (is_string($name) && ($answer['allowed'] ?? false)) {
+                $this->run($projectDir, ['command' => 'database:register'], (string) json_encode(['name' => $name, 'user' => $name, 'password' => 'pw-' . $name]));
+                $registered[] = $name;
+            }
+        }
+
+        return $registered;
     }
 
     public function context(string $projectDir, ?OutputInterface $output = null): TestContext
@@ -116,18 +127,23 @@ final class HostSandbox
     }
 
     /**
-     * Deploys an uploaded release with the console command.
+     * Deploys an uploaded release the way the workflow does.
      *
      * @param array<string, mixed>|null $settings JSON passed on standard input
+     * @param bool $provision whether missing databases are created first
      */
-    public function deploy(string $env, string $release, ?array $settings = null): int
+    public function deploy(string $env, string $release, ?array $settings = null, bool $provision = true): int
     {
+        $directory = $this->layout->releaseDir($env, $release);
+        if ($provision) {
+            $this->provision($env, $directory);
+        }
         $input = ['command' => 'deploy', 'environment' => $env, 'release' => $release];
         if ($settings !== null) {
             $input['--stdin'] = true;
         }
 
-        return $this->run($this->layout->releaseDir($env, $release), $input, $settings === null ? '' : (string) json_encode($settings));
+        return $this->run($directory, $input, $settings === null ? '' : (string) json_encode($settings));
     }
 
     /**

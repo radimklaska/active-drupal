@@ -1,0 +1,107 @@
+# main -> dev automatically, production by hand, a preview per pull request.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy the selected branch to
+        type: choice
+        options: [prod, dev]
+        default: prod
+
+permissions:
+  contents: read
+
+jobs:
+  dev:
+    name: Development
+    if: github.event_name == 'push'
+    uses: radimklaska/active-drupal/.github/workflows/deploy.yml@main
+    with:
+      environment: dev
+      php-version: '8.4'
+    secrets:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      ACTIVE24_API_KEY: ${{ secrets.ACTIVE24_API_KEY }}
+      ACTIVE24_API_SECRET: ${{ secrets.ACTIVE24_API_SECRET }}
+      PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+
+  manual:
+    name: Chosen environment
+    # Production takes what is on the main branch, nothing else.
+    if: github.event_name == 'workflow_dispatch' && (inputs.environment != 'prod' || github.ref == 'refs/heads/main')
+    uses: radimklaska/active-drupal/.github/workflows/deploy.yml@main
+    with:
+      environment: ${{ inputs.environment }}
+      php-version: '8.4'
+    secrets:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      ACTIVE24_API_KEY: ${{ secrets.ACTIVE24_API_KEY }}
+      ACTIVE24_API_SECRET: ${{ secrets.ACTIVE24_API_SECRET }}
+      PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+
+  preview:
+    name: Preview
+    # Only for branches of this repository: pull requests from forks never get the secrets.
+    if: >-
+      github.event_name == 'pull_request' && github.event.action != 'closed'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.actor != 'dependabot[bot]'
+    uses: radimklaska/active-drupal/.github/workflows/deploy.yml@main
+    with:
+      environment: pr-${{ github.event.pull_request.number }}
+      php-version: '8.4'
+    secrets:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      ACTIVE24_API_KEY: ${{ secrets.ACTIVE24_API_KEY }}
+      ACTIVE24_API_SECRET: ${{ secrets.ACTIVE24_API_SECRET }}
+      PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+
+  preview-link:
+    name: Preview link
+    needs: preview
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Tell the pull request where its preview is
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          PREVIEW_URL: ${{ needs.preview.outputs.url }}
+          RELEASE: ${{ needs.preview.outputs.release }}
+        run: |
+          body="Preview: $PREVIEW_URL (release \`$RELEASE\`). It asks for the preview user name and password."
+          gh pr comment "$PULL_REQUEST" --repo "$GITHUB_REPOSITORY" --edit-last --create-if-none --body "$body"
+
+  preview-cleanup:
+    name: Remove the preview
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'closed'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    uses: radimklaska/active-drupal/.github/workflows/destroy.yml@main
+    with:
+      environment: pr-${{ github.event.pull_request.number }}
+    secrets:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}

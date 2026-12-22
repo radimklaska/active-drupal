@@ -1,0 +1,53 @@
+# Maintenance by hand: Actions -> Operations -> Run workflow.
+name: Operations
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: What to do
+        type: choice
+        options:
+          - status
+          - databases
+          - backup
+          - backups
+          - restore
+          - sanitize
+          - sync
+          - rollback
+          - rollback-with-database
+          - cron
+          - maintenance-on
+          - maintenance-off
+        default: status
+      environment:
+        description: 'Environment: prod, dev or pr-<number>'
+        type: string
+        default: prod
+      argument:
+        description: 'Optional: backup id for restore, release id for rollback, "files" for sync'
+        type: string
+        default: ''
+      confirm:
+        description: For restore, sync and rollback-with-database, type the environment name again
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  operation:
+    uses: radimklaska/active-drupal/.github/workflows/operation.yml@main
+    with:
+      operation: ${{ inputs.operation }}
+      environment: ${{ inputs.environment }}
+      argument: ${{ inputs.argument }}
+      confirm: ${{ inputs.confirm }}
+    secrets:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}

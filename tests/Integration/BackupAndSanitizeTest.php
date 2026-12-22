@@ -20,8 +20,7 @@ final class BackupAndSanitizeTest extends TestCase
     {
         $sandbox = new HostSandbox($this->tempDir(), $config);
         $release = $sandbox->upload('prod');
-        $settings = $sandbox->newEnvironmentInput('prod') + ['scratch' => $sandbox->newEnvironmentInput('scratch')];
-        self::assertSame(0, $sandbox->deploy('prod', $release, $settings), $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->deploy('prod', $release), $sandbox->lastOutput);
 
         return [$sandbox, $sandbox->layout->releaseDir('prod', $release)];
     }
@@ -137,6 +136,39 @@ final class BackupAndSanitizeTest extends TestCase
         self::assertSame('key-secret', EnvFile::read($sandbox->layout->backupSecretsFile())['offsite']['AWS_SECRET_ACCESS_KEY']);
     }
 
+    public function testBackupsAreCopiedToS3CompatibleStorageAndRestoredFromThere(): void
+    {
+        $this->requireRestic();
+        $repository = getenv('ACTIVE_DRUPAL_TEST_S3_REPOSITORY');
+        if (!is_string($repository) || $repository === '') {
+            self::markTestSkipped('No S3-compatible test storage configured.');
+        }
+        // A fresh path in the bucket for every run.
+        $repository .= '-' . bin2hex(random_bytes(4));
+        [$sandbox, $live] = $this->production(['backup' => ['offsite' => ['enabled' => true, 'repository' => $repository]]]);
+        $layout = $sandbox->layout;
+        $db = EnvFile::read($layout->envFile('prod'))['database'];
+        file_put_contents($layout->publicFilesDir('prod') . '/logo.txt', 'original logo');
+        $original = $sandbox->database->content($db);
+        $credentials = (string) json_encode(['AWS_ACCESS_KEY_ID' => getenv('ACTIVE_DRUPAL_TEST_S3_KEY'), 'AWS_SECRET_ACCESS_KEY' => getenv('ACTIVE_DRUPAL_TEST_S3_SECRET')]);
+        self::assertSame(0, $sandbox->run($live, ['command' => 'backup:offsite-credentials'], $credentials), $sandbox->lastOutput);
+
+        self::assertSame(0, $sandbox->run($live, ['command' => 'backup', 'environment' => 'prod', '--label' => 'offsite-test']), $sandbox->lastOutput);
+        self::assertStringContainsString('local and off-site', $sandbox->lastOutput);
+        self::assertStringNotContainsString((string) getenv('ACTIVE_DRUPAL_TEST_S3_SECRET'), $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->run($live, ['command' => 'backup:list', 'environment' => 'prod', '--offsite' => true, '--json' => true]), $sandbox->lastOutput);
+        self::assertSame(['offsite-test'], array_column(json_decode($sandbox->lastOutput, true), 'label'));
+
+        // The host loses everything it had, the backups on it included.
+        (new \Symfony\Component\Filesystem\Filesystem())->remove($layout->resticRepository());
+        $sandbox->database->put($db, ['tables' => [], 'log' => []]);
+        unlink($layout->publicFilesDir('prod') . '/logo.txt');
+
+        self::assertSame(0, $sandbox->run($live, ['command' => 'restore', 'environment' => 'prod', '--offsite' => true, '--yes' => true]), $sandbox->lastOutput);
+        self::assertSame($original, $sandbox->database->content($db));
+        self::assertSame('original logo', file_get_contents($layout->publicFilesDir('prod') . '/logo.txt'));
+    }
+
     public function testSanitizedCopyNeverLeavesProductionDataBehind(): void
     {
         [$sandbox, $live] = $this->production(['sanitize' => ['sql' => ["UPDATE webform_submission_data SET value = 'x'"]]]);
@@ -180,7 +212,7 @@ final class BackupAndSanitizeTest extends TestCase
         [$sandbox, $live] = $this->production();
         $layout = $sandbox->layout;
         $dev = $sandbox->upload('dev');
-        self::assertSame(0, $sandbox->deploy('dev', $dev, $sandbox->newEnvironmentInput('dev')), $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->deploy('dev', $dev), $sandbox->lastOutput);
         file_put_contents($layout->publicFilesDir('prod') . '/photo.txt', 'photo');
         mkdir($layout->publicFilesDir('prod') . '/css');
         file_put_contents($layout->publicFilesDir('prod') . '/css/aggregated.css', 'generated');
@@ -203,7 +235,7 @@ final class BackupAndSanitizeTest extends TestCase
     {
         $sandbox = new HostSandbox($this->tempDir());
         $dev = $sandbox->upload('dev');
-        self::assertSame(0, $sandbox->deploy('dev', $dev, $sandbox->newEnvironmentInput('dev')), $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->deploy('dev', $dev), $sandbox->lastOutput);
         $live = $sandbox->layout->releaseDir('dev', $dev);
 
         self::assertSame(0, $sandbox->run($live, ['command' => 'backup', 'environment' => 'prod', '--label' => 'scheduled', '--if-ready' => true]), $sandbox->lastOutput);

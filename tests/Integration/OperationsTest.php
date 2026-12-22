@@ -20,7 +20,7 @@ final class OperationsTest extends TestCase
     {
         $sandbox = new HostSandbox($this->tempDir(), $config);
         $first = $sandbox->upload('dev');
-        self::assertSame(0, $sandbox->deploy('dev', $first, $sandbox->newEnvironmentInput('dev')), $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->deploy('dev', $first), $sandbox->lastOutput);
         $second = $sandbox->upload('dev');
         self::assertSame(0, $sandbox->deploy('dev', $second), $sandbox->lastOutput);
 
@@ -102,7 +102,7 @@ final class OperationsTest extends TestCase
     {
         [$sandbox, [, $second]] = $this->deployedTwice();
         $preview = $sandbox->upload('pr-3');
-        self::assertSame(0, $sandbox->deploy('pr-3', $preview, $sandbox->newEnvironmentInput('pr-3')), $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->deploy('pr-3', $preview), $sandbox->lastOutput);
         $db = EnvFile::read($sandbox->layout->envFile('pr-3'))['database'];
         $live = $sandbox->layout->releaseDir('dev', $second);
 
@@ -122,7 +122,7 @@ final class OperationsTest extends TestCase
     {
         $sandbox = new HostSandbox($this->tempDir());
         $release = $sandbox->upload('prod');
-        $sandbox->deploy('prod', $release, $sandbox->newEnvironmentInput('prod'));
+        $sandbox->deploy('prod', $release);
 
         $code = $sandbox->run($sandbox->layout->releaseDir('prod', $release), ['command' => 'env:destroy', 'environment' => 'prod', '--yes' => true]);
 
@@ -139,34 +139,39 @@ final class OperationsTest extends TestCase
         self::assertSame(0, $sandbox->run($live, ['command' => 'status', '--json' => true]), $sandbox->lastOutput);
         $report = json_decode($sandbox->lastOutput, true);
         self::assertSame('demo', $report['project']);
-        self::assertSame(['dev'], array_column($report['environments'], 'name'));
+        // The scratch environment, used to sanitize copies of production, is listed too.
+        self::assertSame(['dev', 'scratch'], array_column($report['environments'], 'name'));
         self::assertSame($second, $report['environments'][0]['release']);
         self::assertSame('ok', $report['environments'][0]['result']);
         self::assertSame('https://dev.example.com', $report['environments'][0]['url']);
         self::assertTrue($report['environments'][0]['protected']);
         // No secret may leave through the report.
-        self::assertStringNotContainsString('pw-dev', $sandbox->lastOutput);
+        self::assertStringNotContainsString('pw-demo_dev', $sandbox->lastOutput);
         self::assertStringNotContainsString(EnvFile::read($sandbox->layout->envFile('dev'))['protect']['password'], $sandbox->lastOutput);
 
         self::assertSame(0, $sandbox->run($live, ['command' => 'status']), $sandbox->lastOutput);
         self::assertStringContainsString($second, $sandbox->lastOutput);
     }
 
-    public function testPreflightTellsWhetherAnEnvironmentMayBeCreated(): void
+    public function testPreflightTellsWhatIsMissing(): void
     {
         [$sandbox, [, $second]] = $this->deployedTwice(['previews' => ['max' => 1]]);
         $live = $sandbox->layout->releaseDir('dev', $second);
 
         $sandbox->run($live, ['command' => 'env:preflight', 'environment' => 'dev']);
-        self::assertSame(['exists' => true, 'allowed' => true, 'reason' => '', 'scratch_exists' => false], json_decode($sandbox->lastOutput, true));
+        self::assertSame(['exists' => true, 'allowed' => true, 'reason' => '', 'database' => null, 'scratch_database' => null], json_decode($sandbox->lastOutput, true));
+
+        $sandbox->run($live, ['command' => 'env:preflight', 'environment' => 'prod']);
+        self::assertSame(['exists' => false, 'allowed' => true, 'reason' => '', 'database' => 'demo_prod', 'scratch_database' => null], json_decode($sandbox->lastOutput, true));
 
         $sandbox->run($live, ['command' => 'env:preflight', 'environment' => 'pr-1']);
-        self::assertSame(['exists' => false, 'allowed' => true], array_slice(json_decode($sandbox->lastOutput, true), 0, 2));
+        self::assertSame('demo_preview_1', json_decode($sandbox->lastOutput, true)['database']);
 
-        $sandbox->deploy('pr-1', $sandbox->upload('pr-1'), $sandbox->newEnvironmentInput('pr-1'));
+        $sandbox->deploy('pr-1', $sandbox->upload('pr-1'));
         $sandbox->run($live, ['command' => 'env:preflight', 'environment' => 'pr-2']);
         $answer = json_decode($sandbox->lastOutput, true);
         self::assertFalse($answer['allowed']);
+        self::assertNull($answer['database']);
         self::assertStringContainsString('pr-1', $answer['reason']);
     }
 
@@ -198,7 +203,7 @@ final class OperationsTest extends TestCase
     public function testCronRunsInLongLivedEnvironmentsOnly(): void
     {
         [$sandbox, [, $second]] = $this->deployedTwice();
-        $sandbox->deploy('pr-1', $sandbox->upload('pr-1'), $sandbox->newEnvironmentInput('pr-1'));
+        $sandbox->deploy('pr-1', $sandbox->upload('pr-1'));
         $before = count($sandbox->drushLog());
 
         self::assertSame(0, $sandbox->run($sandbox->layout->releaseDir('dev', $second), ['command' => 'cron', '--all' => true]), $sandbox->lastOutput);
@@ -271,8 +276,7 @@ final class OperationsTest extends TestCase
         self::assertSame('https://pr-12.example.com', $plan['url']);
         self::assertSame('active-drupal/demo/envs/pr-12/releases/' . $plan['release'], $plan['paths']['release_dir']);
         self::assertSame(['../../current', '../../../prod/current', '../../../dev/current'], $plan['link_dest']);
-        self::assertSame(['provision' => 'active24', 'name' => 'demo_pr_12', 'user' => 'demo_pr_12', 'host' => 'db.example.com', 'port' => 3306, 'type' => 'mariadb114'], $plan['database']);
-        self::assertSame('demo_scratch', $plan['scratch_database']['name']);
+        self::assertSame(['provision' => 'active24', 'prefix' => 'demo', 'host' => 'db.example.com', 'port' => 3306, 'type' => 'mariadb114'], $plan['database']);
         self::assertTrue($plan['protect']);
         self::assertContains('./.git', $plan['excludes']);
         self::assertSame(['enabled' => true, 'max' => 3, 'ttl_days' => 14], $plan['previews']);
@@ -283,7 +287,7 @@ final class OperationsTest extends TestCase
         $plan = json_decode($sandbox->lastOutput, true);
         self::assertNull($plan['release']);
         self::assertNull($plan['paths']['release_dir']);
-        self::assertSame('demo_pr_12', $plan['database']['name']);
+        self::assertSame('demo', $plan['database']['prefix']);
 
         self::assertSame(1, $sandbox->run($live, ['command' => 'release:plan', 'environment' => 'scratch', '--commit' => '0123456']));
         self::assertSame(1, $sandbox->run($live, ['command' => 'release:plan', 'environment' => 'Bad Name', '--commit' => '0123456']));

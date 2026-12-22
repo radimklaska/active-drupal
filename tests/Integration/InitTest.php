@@ -1,0 +1,83 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ActiveDrupal\Tests\Integration;
+
+use ActiveDrupal\Application;
+use ActiveDrupal\Config\ProjectConfig;
+use ActiveDrupal\Tests\TempDirTrait;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
+
+final class InitTest extends TestCase
+{
+    use TempDirTrait {
+        tearDown as private removeTempDir;
+    }
+
+    protected function tearDown(): void
+    {
+        putenv('ACTIVE_DRUPAL_PROJECT_DIR');
+        $this->removeTempDir();
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function init(string $project, array $options = []): string
+    {
+        putenv('ACTIVE_DRUPAL_PROJECT_DIR=' . $project);
+        $application = new Application();
+        $application->setAutoExit(false);
+        $output = new BufferedOutput();
+        self::assertSame(0, $application->run(new ArrayInput(['command' => 'init'] + $options), $output), $output->fetch());
+
+        return $output->fetch();
+    }
+
+    public function testAddsTheFilesToAProject(): void
+    {
+        $project = $this->tempDir() . '/my-site';
+        mkdir($project . '/web/sites/default', 0755, true);
+        file_put_contents($project . '/web/sites/default/settings.php', "<?php\n\$settings['existing'] = TRUE;\n");
+
+        $this->init($project, ['--project' => 'My Site', '--domain' => 'Example.org']);
+
+        $config = ProjectConfig::load($project . '/active-drupal.yml');
+        self::assertSame('my-site', $config->project);
+        self::assertSame('example.org', $config->domain);
+        self::assertSame('my_site', $config->databasePrefix);
+        foreach (['ci', 'deploy', 'operations', 'watchdog'] as $workflow) {
+            self::assertFileExists($project . '/.github/workflows/' . $workflow . '.yml');
+        }
+        self::assertTrue(is_executable($project . '/.ddev/commands/host/pull-sanitized'));
+        self::assertStringContainsString('active-drupal/my-site', (string) file_get_contents($project . '/.ddev/commands/host/pull-sanitized'));
+        $settings = (string) file_get_contents($project . '/web/sites/default/settings.php');
+        self::assertStringContainsString("\$settings['existing'] = TRUE;", $settings);
+        self::assertSame(1, substr_count($settings, 'active-drupal/drupal/settings.php'));
+        // The appended lines are valid PHP.
+        exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($project . '/web/sites/default/settings.php'), $lines, $code);
+        self::assertSame(0, $code);
+
+        // A second run changes nothing that is there.
+        file_put_contents($project . '/active-drupal.yml', "project: my-site\ndomain: example.org\n# edited\n");
+        $this->init($project, ['--project' => 'other', '--domain' => 'other.example']);
+        self::assertStringContainsString('# edited', (string) file_get_contents($project . '/active-drupal.yml'));
+        self::assertSame(1, substr_count((string) file_get_contents($project . '/web/sites/default/settings.php'), 'active-drupal/drupal/settings.php'));
+    }
+
+    public function testNoTemplateKeepsAPlaceholder(): void
+    {
+        $project = $this->tempDir() . '/site';
+        mkdir($project);
+        $this->init($project, ['--project' => 'site', '--domain' => 'example.org']);
+
+        $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($project, \FilesystemIterator::SKIP_DOTS));
+        foreach ($iterator as $file) {
+            self::assertStringNotContainsString('__PROJECT__', (string) file_get_contents((string) $file), (string) $file);
+            self::assertStringNotContainsString('__DOMAIN__', (string) file_get_contents((string) $file), (string) $file);
+        }
+    }
+}

@@ -1,0 +1,185 @@
+# Builds a release of a Drupal project and puts it live in one environment.
+#
+# Call it from a workflow of your project:
+#
+#   jobs:
+#     deploy:
+#       uses: radimklaska/active-drupal/.github/workflows/deploy.yml@main
+#       with:
+#         environment: dev
+#       secrets:
+#         DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+#         ...
+#
+# The build job runs the project's Composer install and holds no secret. The
+# deploy job holds the secrets and runs only the scripts of this toolkit.
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: 'Environment to deploy to: a name from active-drupal.yml, or pr-<number> for a preview.'
+        type: string
+        required: true
+      ref:
+        description: Branch, tag or commit to build. Default is the commit that started the workflow.
+        type: string
+        default: ''
+      php-version:
+        description: PHP version used to build. Use the version the host runs.
+        type: string
+        default: '8.4'
+      working-directory:
+        description: Directory of the Drupal project inside the repository.
+        type: string
+        default: '.'
+      github-environment:
+        description: Optional GitHub environment for the deploy job, for example to require an approval for production.
+        type: string
+        default: ''
+      toolkit-ref:
+        description: Branch, tag or commit of radimklaska/active-drupal whose deploy scripts are used. Use the ref you call this workflow with.
+        type: string
+        default: main
+    secrets:
+      DEPLOY_SSH_HOST:
+        required: true
+      DEPLOY_SSH_USER:
+        required: true
+      DEPLOY_SSH_KEY:
+        required: true
+      DEPLOY_SSH_KNOWN_HOSTS:
+        required: true
+      DEPLOY_SSH_PORT:
+        required: false
+      ACTIVE24_API_KEY:
+        required: false
+      ACTIVE24_API_SECRET:
+        required: false
+      ACTIVE24_HOSTING_ID:
+        required: false
+      PREVIEW_AUTH:
+        required: false
+    outputs:
+      url:
+        description: Address of the environment.
+        value: ${{ jobs.deploy.outputs.url }}
+      release:
+        description: Id of the release that went live.
+        value: ${{ jobs.deploy.outputs.release }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ inputs.php-version }}
+          tools: composer:v2
+          coverage: none
+
+      - name: Find the Composer cache
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Composer downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ inputs.php-version }}-${{ hashFiles(format('{0}/composer.lock', inputs.working-directory)) }}
+          restore-keys: composer-${{ runner.os }}-${{ inputs.php-version }}-
+
+      - name: Install dependencies
+        run: composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
+
+      - name: Plan and package the release
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          REF_NAME: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          vendor/bin/active-drupal release:plan "$ENVIRONMENT" --commit="$(git rev-parse HEAD)" --ref="$REF_NAME" --write > "$RUNNER_TEMP/release-plan.json"
+          jq -r '.excludes[]' "$RUNNER_TEMP/release-plan.json" > "$RUNNER_TEMP/release-excludes.txt"
+          tar --create --gzip --file "$RUNNER_TEMP/release.tar.gz" \
+            --anchored --no-wildcards-match-slash --exclude-from="$RUNNER_TEMP/release-excludes.txt" .
+          jq '{environment, type, release, commit, ref, url}' "$RUNNER_TEMP/release-plan.json"
+          du -h "$RUNNER_TEMP/release.tar.gz"
+
+      - name: Hand the release to the deploy job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ inputs.environment }}
+          path: |
+            ${{ runner.temp }}/release.tar.gz
+            ${{ runner.temp }}/release-plan.json
+          retention-days: 1
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to ${{ inputs.environment }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: ${{ inputs.github-environment }}
+    permissions:
+      contents: read
+    # One deploy per environment at a time; a newer one waits for the running one.
+    concurrency:
+      group: active-drupal-${{ github.repository }}-${{ inputs.environment }}
+      cancel-in-progress: false
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+      release: ${{ steps.deploy.outputs.release }}
+    steps:
+      - name: Get the deploy scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: radimklaska/active-drupal
+          ref: ${{ inputs.toolkit-ref }}
+          path: toolkit
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Get the release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ inputs.environment }}
+          path: ${{ runner.temp }}/artifact
+
+      - name: Unpack the release
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/release"
+          tar --extract --gzip --file "$RUNNER_TEMP/artifact/release.tar.gz" --directory "$RUNNER_TEMP/release" --no-same-owner
+
+      - name: Deploy
+        id: deploy
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          ACTIVE24_API_KEY: ${{ secrets.ACTIVE24_API_KEY }}
+          ACTIVE24_API_SECRET: ${{ secrets.ACTIVE24_API_SECRET }}
+          ACTIVE24_HOSTING_ID: ${{ secrets.ACTIVE24_HOSTING_ID }}
+          PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+        run: toolkit/scripts/runner-deploy.sh "$RUNNER_TEMP/artifact/release-plan.json" "$RUNNER_TEMP/release"

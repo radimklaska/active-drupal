@@ -10,6 +10,7 @@ use ActiveDrupal\Config\EnvironmentName;
 use ActiveDrupal\Config\ProjectConfig;
 use ActiveDrupal\Context;
 use ActiveDrupal\Drupal\Database;
+use ActiveDrupal\Host\DatabasePool;
 use ActiveDrupal\Host\EnvFile;
 
 /**
@@ -47,15 +48,25 @@ final class EnvironmentManager
     }
 
     /**
-     * Whether a new environment may be created, with the reason when not.
+     * Whether a new environment may be created, and which database has to be made for it first.
      *
-     * @return array{exists: bool, allowed: bool, reason: string}
+     * @return array{exists: bool, allowed: bool, reason: string, database: ?string, scratch_database: ?string}
+     *         "database" and "scratch_database" name databases that do not exist yet
      */
     public function preflight(ProjectConfig $config, Environment $environment): array
     {
-        if ($this->exists($environment->name)) {
-            return ['exists' => true, 'allowed' => true, 'reason' => ''];
+        $pool = new DatabasePool($this->context->layout());
+        $result = ['exists' => $this->exists($environment->name), 'allowed' => true, 'reason' => '', 'database' => null, 'scratch_database' => null];
+
+        $scratch = $config->environment(EnvironmentName::SCRATCH);
+        $wantsScratch = (bool) $config->get('sanitize.enabled', true) && $config->productionEnvironment() !== null;
+        if ($wantsScratch && !$this->exists($scratch->name) && $pool->get($scratch->databaseName) === null) {
+            $result['scratch_database'] = $scratch->databaseName;
         }
+        if ($result['exists']) {
+            return $result;
+        }
+
         if ($environment->type === Environment::TYPE_PREVIEW) {
             // Count the previews that are set up; an uploaded release alone does not make one.
             $previews = array_values(array_filter(
@@ -63,27 +74,42 @@ final class EnvironmentManager
                 fn (string $name): bool => $name !== $environment->name && EnvironmentName::previewNumber($name) !== null && $this->exists($name)
             ));
             if (count($previews) >= $config->previewsMax) {
-                return ['exists' => false, 'allowed' => false, 'reason' => sprintf(
+                $result['allowed'] = false;
+                $result['reason'] = sprintf(
                     'The limit of %d preview environments is reached (%s). Close a pull request or raise "previews.max".',
                     $config->previewsMax,
                     implode(', ', $previews)
-                )];
+                );
+
+                return $result;
             }
+            if ($pool->freePreview($config->databasePrefix, $config->previewsMax) === null) {
+                $result['database'] = $pool->nextPreviewName($config->databasePrefix, $config->previewsMax);
+                if ($result['database'] === null) {
+                    $result['allowed'] = false;
+                    $result['reason'] = 'Every preview database is in use. Close a pull request or raise "previews.max".';
+                }
+            }
+        } elseif ($pool->get($environment->databaseName) === null) {
+            $result['database'] = $environment->databaseName;
         }
 
-        return ['exists' => false, 'allowed' => true, 'reason' => ''];
+        return $result;
     }
 
     /**
      * Creates the directories and the settings file of an environment, or refreshes them.
      *
-     * @param array<string, mixed> $input optional "database" and "protect" values, e.g. read from standard input
+     * A new environment takes its database from the pool of registered databases.
+     *
+     * @param array<string, mixed> $input optional "database" (registered first) and "protect" values
      *
      * @return bool true when the environment was created by this call
      */
     public function ensure(ProjectConfig $config, Environment $environment, array $input = []): bool
     {
         $layout = $this->context->layout();
+        $pool = new DatabasePool($layout);
         $env = $environment->name;
         $created = !$this->exists($env);
         if ($created) {
@@ -93,6 +119,42 @@ final class EnvironmentManager
             }
         }
 
+        $data = $created ? [] : EnvFile::read($layout->envFile($env));
+        $kind = match ($environment->type) {
+            Environment::TYPE_PREVIEW => DatabasePool::KIND_PREVIEW,
+            Environment::TYPE_SCRATCH => DatabasePool::KIND_SCRATCH,
+            default => DatabasePool::KIND_ENVIRONMENT,
+        };
+        $given = $input['database'] ?? null;
+        if (is_array($given)) {
+            // Credentials handed over directly, for example for a database made in the hosting panel.
+            $name = (string) ($given['name'] ?? ($data['database']['name'] ?? $environment->databaseName));
+            $pool->put([
+                'host' => (string) ($given['host'] ?? $config->databaseHost),
+                'port' => (int) ($given['port'] ?? $config->databasePort),
+                'name' => $name,
+                'user' => (string) ($given['user'] ?? $name),
+                'password' => (string) ($given['password'] ?? ''),
+            ], $kind);
+            $data['database'] = $this->forEnvironment((array) $pool->get($name));
+        } elseif (!isset($data['database']) || !is_array($data['database'])) {
+            $pooled = $environment->type === Environment::TYPE_PREVIEW
+                ? $pool->freePreview($config->databasePrefix, $config->previewsMax)
+                : $pool->get($environment->databaseName);
+            if ($pooled === null || isset($pool->usage()[(string) $pooled['name']])) {
+                throw new \RuntimeException(sprintf(
+                    'There is no database for environment "%s" yet. Create one and register it with "active-drupal database:register" (the deploy workflow does both).',
+                    $env
+                ));
+            }
+            $data['database'] = $this->forEnvironment($pooled);
+            if ($environment->type === Environment::TYPE_PREVIEW) {
+                // The database served another preview before. Make sure nothing of it is left.
+                $this->context->database($env)->dropAllTables($data['database']);
+            }
+        }
+        Database::assertComplete($data['database']);
+
         foreach ([$layout->releasesDir($env), $layout->publicFilesDir($env), $layout->privateFilesDir($env), $layout->tmpDir($env), $layout->backupsDir($env)] as $directory) {
             if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
                 throw new \RuntimeException(sprintf('Cannot create %s', $directory));
@@ -101,25 +163,6 @@ final class EnvironmentManager
         foreach ([$layout->privateFilesDir($env), $layout->tmpDir($env), $layout->backupsDir($env)] as $private) {
             chmod($private, 0700);
         }
-
-        $data = $created ? [] : EnvFile::read($layout->envFile($env));
-        $database = $input['database'] ?? null;
-        if (is_array($database)) {
-            $data['database'] = [
-                'host' => (string) ($database['host'] ?? $config->databaseHost),
-                'port' => (int) ($database['port'] ?? $config->databasePort),
-                'name' => (string) ($database['name'] ?? $environment->databaseName),
-                'user' => (string) ($database['user'] ?? $environment->databaseName),
-                'password' => (string) ($database['password'] ?? ''),
-            ];
-        }
-        if (!isset($data['database']) || !is_array($data['database'])) {
-            throw new \RuntimeException(sprintf(
-                'Environment "%s" has no database settings yet. Pass them as JSON on standard input, e.g. {"database":{"name":"...","user":"...","password":"..."}}.',
-                $env
-            ));
-        }
-        Database::assertComplete($data['database']);
 
         $protect = $input['protect'] ?? null;
         if (!$environment->isProduction() && $environment->hasRoute() && (bool) $config->get('protect.enabled', true)) {
@@ -149,9 +192,25 @@ final class EnvironmentManager
     }
 
     /**
+     * @param array<string, mixed> $pooled
+     *
+     * @return array{host: string, port: int, name: string, user: string, password: string}
+     */
+    private function forEnvironment(array $pooled): array
+    {
+        return [
+            'host' => (string) $pooled['host'],
+            'port' => (int) $pooled['port'],
+            'name' => (string) $pooled['name'],
+            'user' => (string) $pooled['user'],
+            'password' => (string) $pooled['password'],
+        ];
+    }
+
+    /**
      * Removes an environment: its route, releases, files, backups and settings.
      *
-     * The database itself is removed by whoever created it (for Active24, the workflow through the API).
+     * The database is emptied and stays registered, ready for the next environment that needs one.
      */
     public function destroy(ProjectConfig $config, Environment $environment, bool $force = false): void
     {

@@ -43,6 +43,8 @@ final class Application extends ConsoleApplication
             new Command\DrushCommand(),
             new Command\SecretCommand(),
             new Command\MaintenanceCommand(),
+            new Command\DatabaseRegisterCommand(),
+            new Command\DatabaseListCommand(),
         ]);
     }
 

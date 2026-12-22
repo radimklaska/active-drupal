@@ -1,0 +1,82 @@
+# Removes an environment from the host, for example the preview of a pull
+# request that was closed. Its database is emptied and kept for the next one.
+name: Destroy an environment
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: 'Environment to remove, for example pr-12. Production is refused.'
+        type: string
+        required: true
+      config-ref:
+        description: Branch, tag or commit to read active-drupal.yml from. Default is the default branch.
+        type: string
+        default: ''
+      working-directory:
+        description: Directory of the Drupal project inside the repository.
+        type: string
+        default: '.'
+      toolkit-ref:
+        description: Branch, tag or commit of radimklaska/active-drupal to use. Use the ref you call this workflow with.
+        type: string
+        default: main
+    secrets:
+      DEPLOY_SSH_HOST:
+        required: true
+      DEPLOY_SSH_USER:
+        required: true
+      DEPLOY_SSH_KEY:
+        required: true
+      DEPLOY_SSH_KNOWN_HOSTS:
+        required: true
+      DEPLOY_SSH_PORT:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  destroy:
+    name: Remove ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    concurrency:
+      group: active-drupal-${{ github.repository }}-${{ inputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - name: Read the project configuration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.config-ref || github.event.repository.default_branch }}
+          sparse-checkout: ${{ inputs.working-directory == '.' && 'active-drupal.yml' || format('{0}/active-drupal.yml', inputs.working-directory) }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Get the toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: radimklaska/active-drupal
+          ref: ${{ inputs.toolkit-ref }}
+          path: .active-drupal-toolkit
+          persist-credentials: false
+
+      - name: Describe the environment
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          ACTIVE_DRUPAL_PROJECT_DIR: ${{ github.workspace }}/${{ inputs.working-directory }}
+        run: |
+          set -euo pipefail
+          composer install --no-dev --no-interaction --no-progress --no-scripts --no-plugins --working-dir=.active-drupal-toolkit
+          php .active-drupal-toolkit/bin/active-drupal release:plan "$ENVIRONMENT" > "$RUNNER_TEMP/plan.json"
+
+      - name: Remove the environment
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: .active-drupal-toolkit/scripts/runner-destroy.sh "$RUNNER_TEMP/plan.json"

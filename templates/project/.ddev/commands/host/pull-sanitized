@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+
+## Description: Load the newest sanitized copy of the production database into DDEV
+## Usage: pull-sanitized
+## Example: ddev pull-sanitized
+
+# Reads where the host is from .ddev/active-drupal.local.env, a file that is
+# not committed:
+#
+#   ACTIVE_DRUPAL_SSH_HOST=shell.example.com
+#   ACTIVE_DRUPAL_SSH_USER=account
+#   ACTIVE_DRUPAL_SSH_PORT=22
+#
+# Your own SSH key must be allowed on the host.
+
+set -euo pipefail
+
+settings="${DDEV_APPROOT:-.}/.ddev/active-drupal.local.env"
+if [ ! -f "$settings" ]; then
+  echo "Create $settings with ACTIVE_DRUPAL_SSH_HOST, ACTIVE_DRUPAL_SSH_USER and ACTIVE_DRUPAL_SSH_PORT first." >&2
+  exit 1
+fi
+# shellcheck source=/dev/null
+. "$settings"
+: "${ACTIVE_DRUPAL_SSH_HOST:?is not set in $settings}"
+: "${ACTIVE_DRUPAL_SSH_USER:?is not set in $settings}"
+root="${ACTIVE_DRUPAL_PROJECT_ROOT:-active-drupal/__PROJECT__}"
+if [[ ! "$root" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+  echo "ACTIVE_DRUPAL_PROJECT_ROOT has an unexpected form." >&2
+  exit 1
+fi
+
+dump="$(mktemp "${TMPDIR:-/tmp}/sanitized.XXXXXX.sql.gz")"
+trap 'rm -f "$dump"' EXIT
+echo "Fetching the sanitized copy from $ACTIVE_DRUPAL_SSH_HOST ..."
+ssh -p "${ACTIVE_DRUPAL_SSH_PORT:-22}" "$ACTIVE_DRUPAL_SSH_USER@$ACTIVE_DRUPAL_SSH_HOST" "cat $root/shared/sanitized/latest.sql.gz" > "$dump"
+ddev import-db --file="$dump"
+ddev drush deploy --yes
+echo "Done. Log in with: ddev drush user:login"

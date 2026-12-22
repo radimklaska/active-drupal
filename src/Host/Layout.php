@@ -139,6 +139,11 @@ final class Layout
         return $this->sharedDir() . '/restic';
     }
 
+    public function databasePoolFile(): string
+    {
+        return $this->sharedDir() . '/databases.php';
+    }
+
     public function backupSecretsFile(): string
     {
         return $this->sharedDir() . '/backup.php';

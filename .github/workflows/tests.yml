@@ -1,0 +1,131 @@
+# Tests of the toolkit itself.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RESTIC_VERSION: '0.20.0'
+  RESTIC_SHA256: 0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7
+
+jobs:
+  phpunit:
+    name: PHPUnit (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4', '8.5']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.php }}
+          tools: composer:v2
+          coverage: none
+
+      - name: Install the pinned backup tool
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/restic.bz2" \
+            "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2"
+          echo "${RESTIC_SHA256}  $RUNNER_TEMP/restic.bz2" | sha256sum --check
+          mkdir -p "$HOME/.local/bin"
+          bunzip2 --stdout "$RUNNER_TEMP/restic.bz2" > "$HOME/.local/bin/restic"
+          chmod +x "$HOME/.local/bin/restic"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Start S3-compatible storage for the off-site backup test
+        run: |
+          set -euo pipefail
+          docker run --detach --name storage --publish 127.0.0.1:9000:9000 \
+            --env MINIO_ROOT_USER=test-access-key --env MINIO_ROOT_PASSWORD=test-secret-key-0123456789 \
+            minio/minio:latest server /data
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:9000/minio/health/ready > /dev/null; then exit 0; fi
+            sleep 2
+          done
+          docker logs storage
+          exit 1
+
+      - run: composer validate --strict
+      - run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Run the tests
+        env:
+          ACTIVE_DRUPAL_TEST_S3_REPOSITORY: s3:http://127.0.0.1:9000/backups/demo
+          ACTIVE_DRUPAL_TEST_S3_KEY: test-access-key
+          ACTIVE_DRUPAL_TEST_S3_SECRET: test-secret-key-0123456789
+        run: vendor/bin/phpunit
+
+  database:
+    name: Database helper against MariaDB
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      database:
+        image: mariadb:11.4
+        env:
+          MARIADB_DATABASE: active_drupal_test
+          MARIADB_USER: tester
+          MARIADB_PASSWORD: tester-password
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: none
+      - run: composer install --prefer-dist --no-interaction --no-progress
+      - name: Run the database tests
+        env:
+          ACTIVE_DRUPAL_TEST_DB_HOST: 127.0.0.1
+          ACTIVE_DRUPAL_TEST_DB_NAME: active_drupal_test
+          ACTIVE_DRUPAL_TEST_DB_USER: tester
+          ACTIVE_DRUPAL_TEST_DB_PASSWORD: tester-password
+        run: vendor/bin/phpunit tests/Drupal/DatabaseTest.php
+
+  scripts:
+    name: Shell scripts and workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ShellCheck
+        run: shellcheck --external-sources scripts/*.sh scripts/lib/*.sh templates/project/.ddev/commands/host/*
+
+      - name: Lint the workflows
+        env:
+          ACTIONLINT_VERSION: '1.7.12'
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/actionlint.tar.gz" --directory "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color .github/workflows/*.yml templates/project/.github/workflows/*.yml
