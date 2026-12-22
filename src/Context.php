@@ -15,6 +15,7 @@ use ActiveDrupal\Host\Layout;
 use ActiveDrupal\Host\Releases;
 use ActiveDrupal\Host\Shell;
 use ActiveDrupal\Host\State;
+use ActiveDrupal\Service\SmokeTest;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
@@ -91,6 +92,11 @@ class Context
             'active24' => new Active24Adapter($config, $this->home),
             default => new GenericAdapter(),
         };
+    }
+
+    public function smokeTest(): SmokeTest
+    {
+        return new SmokeTest();
     }
 
     public function state(string $env): State

@@ -3,7 +3,16 @@
     "description": "Git-driven Drupal environments on low-cost SSH hosting: atomic releases, a preview per pull request, backups and sanitized data. Built for Active24, adaptable to other hosts.",
     "type": "library",
     "license": "GPL-2.0-or-later",
-    "keywords": ["drupal", "deployment", "hosting", "active24", "github-actions", "ddev", "backup", "preview-environments"],
+    "keywords": [
+        "drupal",
+        "deployment",
+        "hosting",
+        "active24",
+        "github-actions",
+        "ddev",
+        "backup",
+        "preview-environments"
+    ],
     "homepage": "https://github.com/radimklaska/active-drupal",
     "support": {
         "issues": "https://github.com/radimklaska/active-drupal/issues",
@@ -30,11 +39,29 @@
             "ActiveDrupal\\Tests\\": "tests/"
         }
     },
-    "bin": ["bin/active-drupal"],
+    "bin": [
+        "bin/active-drupal"
+    ],
     "scripts": {
         "test": "phpunit"
     },
     "config": {
         "sort-packages": true
+    },
+    "extra": {
+        "drupal-scaffold": {
+            "file-mapping": {
+                "[web-root]/index.php": {
+                    "prepend": "assets/scaffold/index-handover.php"
+                }
+            }
+        }
+    },
+    "archive": {
+        "exclude": [
+            "/tests",
+            "/.github",
+            "/phpunit.xml.dist"
+        ]
     }
 }

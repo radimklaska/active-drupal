@@ -1,0 +1,215 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ActiveDrupal\Tests\Integration;
+
+use ActiveDrupal\Host\EnvFile;
+use ActiveDrupal\Tests\Support\HostSandbox;
+use ActiveDrupal\Tests\TempDirTrait;
+use PHPUnit\Framework\TestCase;
+
+final class OperationsTest extends TestCase
+{
+    use TempDirTrait;
+
+    /**
+     * @return array{HostSandbox, list<string>} the sandbox and the two releases deployed to "dev"
+     */
+    private function deployedTwice(array $config = []): array
+    {
+        $sandbox = new HostSandbox($this->tempDir(), $config);
+        $first = $sandbox->upload('dev');
+        self::assertSame(0, $sandbox->deploy('dev', $first, $sandbox->newEnvironmentInput('dev')), $sandbox->lastOutput);
+        $second = $sandbox->upload('dev');
+        self::assertSame(0, $sandbox->deploy('dev', $second), $sandbox->lastOutput);
+
+        return [$sandbox, [$first, $second]];
+    }
+
+    public function testRollbackSwitchesToThePreviousRelease(): void
+    {
+        [$sandbox, [$first, $second]] = $this->deployedTwice();
+        $live = $sandbox->layout->releaseDir('dev', $second);
+
+        self::assertSame(0, $sandbox->run($live, ['command' => 'rollback', 'environment' => 'dev']), $sandbox->lastOutput);
+
+        self::assertSame($first, basename((string) readlink($sandbox->layout->currentLink('dev'))));
+        $db = EnvFile::read($sandbox->layout->envFile('dev'))['database'];
+        // Without --with-db the data stays as the newer release left it.
+        self::assertContains('deployed ' . $second, $sandbox->database->content($db)['log']);
+    }
+
+    public function testRollbackWithDatabaseRestoresTheSnapshot(): void
+    {
+        [$sandbox, [$first, $second]] = $this->deployedTwice();
+        $db = EnvFile::read($sandbox->layout->envFile('dev'))['database'];
+
+        $code = $sandbox->run($sandbox->layout->releaseDir('dev', $second), ['command' => 'rollback', 'environment' => 'dev', '--with-db' => true]);
+
+        self::assertSame(0, $code, $sandbox->lastOutput);
+        self::assertSame($first, basename((string) readlink($sandbox->layout->currentLink('dev'))));
+        self::assertNotContains('deployed ' . $second, $sandbox->database->content($db)['log']);
+        // What was there before the rollback is kept, just in case.
+        self::assertCount(1, glob($sandbox->layout->backupsDir('dev') . '/prerollback-*') ?: []);
+    }
+
+    public function testRollbackToANamedReleaseAndRefusalWhenThereIsNone(): void
+    {
+        [$sandbox, [$first, $second]] = $this->deployedTwice();
+        $live = $sandbox->layout->releaseDir('dev', $second);
+
+        self::assertSame(1, $sandbox->run($live, ['command' => 'rollback', 'environment' => 'dev', '--to' => '20200101-000000-abcdef0']));
+        self::assertStringContainsString('No earlier release', $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->run($live, ['command' => 'rollback', 'environment' => 'dev', '--to' => $first]), $sandbox->lastOutput);
+        self::assertSame($first, basename((string) readlink($sandbox->layout->currentLink('dev'))));
+    }
+
+    public function testDestroyRemovesTheEnvironmentAndItsRoute(): void
+    {
+        [$sandbox, [, $second]] = $this->deployedTwice();
+        $preview = $sandbox->upload('pr-3');
+        self::assertSame(0, $sandbox->deploy('pr-3', $preview, $sandbox->newEnvironmentInput('pr-3')), $sandbox->lastOutput);
+        $db = EnvFile::read($sandbox->layout->envFile('pr-3'))['database'];
+        $live = $sandbox->layout->releaseDir('dev', $second);
+
+        self::assertSame(1, $sandbox->run($live, ['command' => 'env:destroy', 'environment' => 'pr-3']));
+        self::assertDirectoryExists($sandbox->layout->envDir('pr-3'));
+
+        self::assertSame(0, $sandbox->run($live, ['command' => 'env:destroy', 'environment' => 'pr-3', '--yes' => true]), $sandbox->lastOutput);
+        self::assertDirectoryDoesNotExist($sandbox->layout->envDir('pr-3'));
+        self::assertFalse(is_link($sandbox->home . '/example.com/sub/pr-3'));
+        self::assertSame([], $sandbox->database->tables($db));
+        // Other environments are untouched, and repeating the command is harmless.
+        self::assertTrue(is_link($sandbox->home . '/example.com/sub/dev'));
+        self::assertSame(0, $sandbox->run($live, ['command' => 'env:destroy', 'environment' => 'pr-3', '--yes' => true]));
+    }
+
+    public function testProductionIsNotDestroyedWithoutForce(): void
+    {
+        $sandbox = new HostSandbox($this->tempDir());
+        $release = $sandbox->upload('prod');
+        $sandbox->deploy('prod', $release, $sandbox->newEnvironmentInput('prod'));
+
+        $code = $sandbox->run($sandbox->layout->releaseDir('prod', $release), ['command' => 'env:destroy', 'environment' => 'prod', '--yes' => true]);
+
+        self::assertSame(1, $code);
+        self::assertStringContainsString('Refusing to destroy the production environment', $sandbox->lastOutput);
+        self::assertDirectoryExists($sandbox->layout->envDir('prod'));
+    }
+
+    public function testStatusReportsEveryEnvironment(): void
+    {
+        [$sandbox, [, $second]] = $this->deployedTwice();
+        $live = $sandbox->layout->releaseDir('dev', $second);
+
+        self::assertSame(0, $sandbox->run($live, ['command' => 'status', '--json' => true]), $sandbox->lastOutput);
+        $report = json_decode($sandbox->lastOutput, true);
+        self::assertSame('demo', $report['project']);
+        self::assertSame(['dev'], array_column($report['environments'], 'name'));
+        self::assertSame($second, $report['environments'][0]['release']);
+        self::assertSame('ok', $report['environments'][0]['result']);
+        self::assertSame('https://dev.example.com', $report['environments'][0]['url']);
+        self::assertTrue($report['environments'][0]['protected']);
+        // No secret may leave through the report.
+        self::assertStringNotContainsString('pw-dev', $sandbox->lastOutput);
+        self::assertStringNotContainsString(EnvFile::read($sandbox->layout->envFile('dev'))['protect']['password'], $sandbox->lastOutput);
+
+        self::assertSame(0, $sandbox->run($live, ['command' => 'status']), $sandbox->lastOutput);
+        self::assertStringContainsString($second, $sandbox->lastOutput);
+    }
+
+    public function testPreflightTellsWhetherAnEnvironmentMayBeCreated(): void
+    {
+        [$sandbox, [, $second]] = $this->deployedTwice(['previews' => ['max' => 1]]);
+        $live = $sandbox->layout->releaseDir('dev', $second);
+
+        $sandbox->run($live, ['command' => 'env:preflight', 'environment' => 'dev']);
+        self::assertSame(['exists' => true, 'allowed' => true, 'reason' => '', 'scratch_exists' => false], json_decode($sandbox->lastOutput, true));
+
+        $sandbox->run($live, ['command' => 'env:preflight', 'environment' => 'pr-1']);
+        self::assertSame(['exists' => false, 'allowed' => true], array_slice(json_decode($sandbox->lastOutput, true), 0, 2));
+
+        $sandbox->deploy('pr-1', $sandbox->upload('pr-1'), $sandbox->newEnvironmentInput('pr-1'));
+        $sandbox->run($live, ['command' => 'env:preflight', 'environment' => 'pr-2']);
+        $answer = json_decode($sandbox->lastOutput, true);
+        self::assertFalse($answer['allowed']);
+        self::assertStringContainsString('pr-1', $answer['reason']);
+    }
+
+    public function testSecretsAreStoredWithoutBeingShown(): void
+    {
+        [$sandbox, [, $second]] = $this->deployedTwice();
+        $live = $sandbox->layout->releaseDir('dev', $second);
+
+        self::assertSame(0, $sandbox->run($live, ['command' => 'secret', 'environment' => 'dev', 'name' => 'SMTP_PASSWORD'], "s3cr3t value\n"), $sandbox->lastOutput);
+        self::assertStringNotContainsString('s3cr3t', $sandbox->lastOutput);
+        self::assertSame('s3cr3t value', EnvFile::read($sandbox->layout->envFile('dev'))['secrets']['SMTP_PASSWORD']);
+
+        self::assertSame(0, $sandbox->run($live, ['command' => 'secret', 'environment' => 'dev']));
+        self::assertSame("SMTP_PASSWORD\n", $sandbox->lastOutput);
+
+        foreach (['lowercase', 'PATH', 'ACTIVE_DRUPAL_ENV_FILE', 'LD_PRELOAD', "A\nB"] as $name) {
+            self::assertSame(1, $sandbox->run($live, ['command' => 'secret', 'environment' => 'dev', 'name' => $name], 'x'), $name);
+        }
+        self::assertSame(1, $sandbox->run($live, ['command' => 'secret', 'environment' => 'dev', 'name' => 'EMPTY'], ''));
+
+        self::assertSame(0, $sandbox->run($live, ['command' => 'secret', 'environment' => 'dev', 'name' => 'SMTP_PASSWORD', '--unset' => true]));
+        self::assertSame([], EnvFile::read($sandbox->layout->envFile('dev'))['secrets']);
+        // A later deploy keeps the secrets and the credentials.
+        $sandbox->run($live, ['command' => 'secret', 'environment' => 'dev', 'name' => 'API_TOKEN'], 'abc');
+        self::assertSame(0, $sandbox->deploy('dev', $sandbox->upload('dev')), $sandbox->lastOutput);
+        self::assertSame(['API_TOKEN' => 'abc'], EnvFile::read($sandbox->layout->envFile('dev'))['secrets']);
+    }
+
+    public function testCronRunsInLongLivedEnvironmentsOnly(): void
+    {
+        [$sandbox, [, $second]] = $this->deployedTwice();
+        $sandbox->deploy('pr-1', $sandbox->upload('pr-1'), $sandbox->newEnvironmentInput('pr-1'));
+        $before = count($sandbox->drushLog());
+
+        self::assertSame(0, $sandbox->run($sandbox->layout->releaseDir('dev', $second), ['command' => 'cron', '--all' => true]), $sandbox->lastOutput);
+
+        self::assertSame(['dev:cron'], array_slice($sandbox->drushCommands(), $before));
+        self::assertStringContainsString('dev: cron ok', $sandbox->lastOutput);
+    }
+
+    public function testDrushCommandPassesArgumentsAndExitCode(): void
+    {
+        [$sandbox, [, $second]] = $this->deployedTwice();
+        $live = $sandbox->layout->releaseDir('dev', $second);
+
+        self::assertSame(0, $sandbox->run($live, ['command' => 'drush', 'environment' => 'dev', 'arguments' => ['user:login', '--name=admin']]), $sandbox->lastOutput);
+        $log = $sandbox->drushLog();
+        self::assertSame(['user:login', ['--name=admin']], [end($log)['command'], end($log)['arguments']]);
+
+        file_put_contents($live . '/.fake-fail', 'status');
+        self::assertSame(1, $sandbox->run($live, ['command' => 'drush', 'environment' => 'dev', 'arguments' => ['status']]));
+    }
+
+    public function testReleasePlanDescribesTheDeployment(): void
+    {
+        [$sandbox, [, $second]] = $this->deployedTwice();
+        $live = $sandbox->layout->releaseDir('dev', $second);
+
+        $code = $sandbox->run($live, ['command' => 'release:plan', 'environment' => 'pr-12', '--commit' => '0123456789abcdef0123456789abcdef01234567', '--ref' => 'feature/x; rm -rf ~']);
+
+        self::assertSame(0, $code, $sandbox->lastOutput);
+        $plan = json_decode($sandbox->lastOutput, true);
+        self::assertSame('pr-12', $plan['environment']);
+        self::assertSame('preview', $plan['type']);
+        self::assertMatchesRegularExpression('/^\d{8}-\d{6}-0123456$/', $plan['release']);
+        self::assertSame('feature/xrm-rf', $plan['ref']);
+        self::assertSame('https://pr-12.example.com', $plan['url']);
+        self::assertSame('active-drupal/demo/envs/pr-12/releases/' . $plan['release'], $plan['paths']['release_dir']);
+        self::assertSame(['../../current', '../../../prod/current', '../../../dev/current'], $plan['link_dest']);
+        self::assertSame(['provision' => 'active24', 'name' => 'demo_pr_12', 'user' => 'demo_pr_12', 'host' => 'db.example.com', 'port' => 3306, 'type' => 'mariadb114'], $plan['database']);
+        self::assertSame('demo_scratch', $plan['scratch_database']['name']);
+        self::assertTrue($plan['protect']);
+        self::assertContains('./.git', $plan['excludes']);
+
+        self::assertSame(1, $sandbox->run($live, ['command' => 'release:plan', 'environment' => 'scratch', '--commit' => '0123456']));
+        self::assertSame(1, $sandbox->run($live, ['command' => 'release:plan', 'environment' => 'Bad Name', '--commit' => '0123456']));
+        self::assertSame(1, $sandbox->run($live, ['command' => 'release:plan', 'environment' => 'dev', '--commit' => 'not-a-hash']));
+    }
+}

@@ -100,6 +100,16 @@ class Database
     }
 
     /**
+     * Runs one SQL statement that returns no rows.
+     *
+     * @param array<string, mixed> $db
+     */
+    public function execute(array $db, string $statement): void
+    {
+        $this->connect($db)->exec($statement);
+    }
+
+    /**
      * Writes a gzip-compressed SQL dump.
      *
      * @param array<string, mixed> $db

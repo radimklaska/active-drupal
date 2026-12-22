@@ -57,7 +57,11 @@ final class EnvironmentManager
             return ['exists' => true, 'allowed' => true, 'reason' => ''];
         }
         if ($environment->type === Environment::TYPE_PREVIEW) {
-            $previews = array_filter($this->names(), static fn (string $name): bool => EnvironmentName::previewNumber($name) !== null);
+            // Count the previews that are set up; an uploaded release alone does not make one.
+            $previews = array_values(array_filter(
+                $this->names(),
+                fn (string $name): bool => $name !== $environment->name && EnvironmentName::previewNumber($name) !== null && $this->exists($name)
+            ));
             if (count($previews) >= $config->previewsMax) {
                 return ['exists' => false, 'allowed' => false, 'reason' => sprintf(
                     'The limit of %d preview environments is reached (%s). Close a pull request or raise "previews.max".',

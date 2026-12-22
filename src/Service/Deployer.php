@@ -88,21 +88,28 @@ final class Deployer
                 }
             }
 
-            $context->step('Switching the live release');
-            $releases->activate($env, $release);
-            $context->info($context->adapter($config)->linkRoute($environment, $layout->currentLink($env) . '/web'));
-
+            // A new environment is built completely before its address points at it: a site with an
+            // empty database would offer Drupal's installer to whoever finds the address first.
+            $activated = false;
             try {
                 if ($mode === 'install') {
                     $this->install($config, $environment, $releaseDir, $envFile);
-                } else {
+                } elseif ($mode === 'seed') {
+                    $context->step('Applying this release to the copied data (drush deploy)');
+                    $drush->mustRun($releaseDir, $envFile, $environment->url(), ['deploy', '--yes']);
+                }
+                $context->step('Switching the live release');
+                $releases->activate($env, $release);
+                $activated = true;
+                $context->info($context->adapter($config)->linkRoute($environment, $layout->currentLink($env) . '/web'));
+                if ($mode === 'update') {
                     $context->step('Running database updates and importing configuration (drush deploy)');
                     $drush->mustRun($releaseDir, $envFile, $environment->url(), ['deploy', '--yes']);
                 }
                 $this->smoke($config, $environment, $data, $release);
             } catch (\Throwable $e) {
                 $context->output->writeln('<error>The deploy failed: ' . $this->firstLine($e->getMessage()) . '</error>');
-                $restored = $this->recover($config, $environment, $previous, $snapshot, $mode);
+                $restored = $this->recover($config, $environment, $previous, $snapshot, $mode, $activated);
                 $state->addDeployment([
                     'release' => $release,
                     'result' => $restored ? 'rolled-back' : 'failed',
@@ -112,9 +119,11 @@ final class Deployer
                 ])->save();
 
                 throw new DeployFailedException(
-                    $e->getMessage() . "\n" . ($restored
-                        ? sprintf('Rolled back: "%s" is serving release %s again.', $env, (string) $previous)
-                        : 'There was no earlier release to roll back to.'),
+                    $e->getMessage() . "\n" . match (true) {
+                        $restored => sprintf('Rolled back: "%s" is serving release %s again.', $env, (string) $previous),
+                        $previous === null => 'Nothing was live before, so the environment was taken offline and its database emptied.',
+                        default => sprintf('The automatic rollback to release %s did not complete: check "%s" by hand.', $previous, $env),
+                    },
                     0,
                     $e
                 );
@@ -202,6 +211,12 @@ final class Deployer
                 . "  if (file_exists(\$active_drupal_settings)) {\n    include \$active_drupal_settings;\n  }\n"
             );
         }
+        if (!str_contains((string) file_get_contents($releaseDir . '/web/index.php'), 'active-drupal release handover')) {
+            $this->context->warn(
+                'web/index.php lacks the release handover block, so PHP may keep serving the previous release for some minutes. '
+                . 'Add "radimklaska/active-drupal" to extra.drupal-scaffold.allowed-packages in composer.json.'
+            );
+        }
         $link = $default . '/files';
         $target = Layout::relativePath($default, $layout->publicFilesDir($env));
         if (is_link($link)) {
@@ -230,13 +245,16 @@ final class Deployer
             $arguments = ['--existing-config'];
         }
         $context->step('Empty database: installing the site (drush site:install ' . implode(' ', $arguments) . ')');
-        // The administrator password is random and never shown; log in with one-time links (drush user:login).
+        // Drush takes the first password as an argument only. It is random, hidden in the output and
+        // replaced straight away below, before the site is reachable. Log in with one-time links
+        // (drush user:login).
         $context->shell()->mask($password = Secrets::token(32));
         $drush->mustRun($releaseDir, $envFile, $environment->url(), array_merge(
             ['site:install'],
             $arguments,
             ['--account-name=' . (string) $config->get('deploy.install.account', 'admin'), '--account-pass=' . $password, '--yes']
         ));
+        $this->scrambleAdministratorPassword($config, $environment, $releaseDir, $envFile);
         foreach ($config->stringList('deploy.install.post') as $step) {
             $words = str_getcsv(trim($step), ' ', '"', '\\');
             if (($words[0] ?? '') !== 'drush' || count($words) < 2) {
@@ -246,6 +264,26 @@ final class Deployer
             $drush->mustRun($releaseDir, $envFile, $environment->url(), array_values(array_map('strval', array_slice($words, 1))));
         }
         $drush->mustRun($releaseDir, $envFile, $environment->url(), ['cache:rebuild']);
+    }
+
+    /**
+     * Gives the first account a password nobody has seen.
+     *
+     * The value travels in the environment of the Drush process, which only the
+     * account itself can read; command line arguments are visible more widely.
+     */
+    private function scrambleAdministratorPassword(ProjectConfig $config, Environment $environment, string $releaseDir, string $envFile): void
+    {
+        $this->context->drush($config)->mustRun(
+            $releaseDir,
+            $envFile,
+            $environment->url(),
+            ['php:eval', '$account = \\Drupal\\user\\Entity\\User::load(1); $account->setPassword(getenv("ACTIVE_DRUPAL_NEW_PASSWORD")); $account->save();'],
+            false,
+            300.0,
+            null,
+            ['ACTIVE_DRUPAL_NEW_PASSWORD' => Secrets::token(40)]
+        );
     }
 
     /**
@@ -279,7 +317,7 @@ final class Deployer
     /**
      * @return bool true when an earlier release is live again
      */
-    private function recover(ProjectConfig $config, Environment $environment, ?string $previous, ?string $snapshot, string $mode): bool
+    private function recover(ProjectConfig $config, Environment $environment, ?string $previous, ?string $snapshot, string $mode, bool $activated): bool
     {
         $context = $this->context;
         $layout = $context->layout();
@@ -288,13 +326,20 @@ final class Deployer
             $database = $context->database($env);
             $db = $context->envData($env)['database'];
             if ($previous === null) {
-                // Nothing was live before. Empty the database so that the next attempt starts clean.
+                // Nothing was live before. Take the half-made site off its address first, then empty
+                // the database so that the next attempt starts clean.
+                if ($activated) {
+                    $context->info($context->adapter($config)->unlinkRoute($environment));
+                    @unlink($layout->currentLink($env));
+                }
                 $database->dropAllTables($db);
 
                 return false;
             }
             $context->step(sprintf('Rolling back to release %s', $previous));
-            $context->releases()->activate($env, $previous);
+            if ($activated) {
+                $context->releases()->activate($env, $previous);
+            }
             if ($snapshot !== null && is_file($snapshot)) {
                 $context->step('Restoring the database snapshot taken before the deploy');
                 $database->dropAllTables($db);

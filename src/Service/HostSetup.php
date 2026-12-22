@@ -112,7 +112,8 @@ final class HostSetup
     private function writeCrontab(ProjectConfig $config): void
     {
         $shell = $this->context->shell();
-        if (!$shell->run(['bash', '-c', 'command -v crontab'])->successful()) {
+        $existing = $shell->run(['crontab', '-l']);
+        if ($existing->exitCode === 127) {
             $this->context->warn('No crontab command on this host: schedule "active-drupal cron --all" and the backups another way.');
 
             return;
@@ -137,16 +138,15 @@ final class HostSetup
         $production = $config->productionEnvironment();
         if ($production !== null && (bool) $config->get('backup.enabled', true)
             && ($when = $schedule($config->get('backup.schedule', '17 2 * * *'), 'backup.schedule')) !== null) {
-            $lines[] = sprintf('%s %s backup %s --label=scheduled >> %s 2>&1', $when, $wrapper, $production, $log);
+            $lines[] = sprintf('%s %s backup %s --label=scheduled --if-ready >> %s 2>&1', $when, $wrapper, $production, $log);
         }
         if ($production !== null && (bool) $config->get('sanitize.enabled', true)
             && ($when = $schedule($config->get('sanitize.schedule', '47 2 * * *'), 'sanitize.schedule')) !== null) {
-            $lines[] = sprintf('%s %s sanitize >> %s 2>&1', $when, $wrapper, $log);
+            $lines[] = sprintf('%s %s sanitize --if-ready >> %s 2>&1', $when, $wrapper, $log);
         }
 
         $begin = '# BEGIN active-drupal ' . $config->project;
         $end = '# END active-drupal ' . $config->project;
-        $existing = $shell->run(['crontab', '-l']);
         $current = $existing->successful() ? $existing->output : '';
         $kept = [];
         $inside = false;

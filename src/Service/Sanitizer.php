@@ -51,11 +51,14 @@ final class Sanitizer
 
         $lock = Lock::acquire($layout->lockFile($scratch), 1800, 'sanitize');
         $work = $layout->tmpDir($scratch) . '/production-' . bin2hex(random_bytes(6)) . '.sql.gz';
+        $database = $context->database($scratch);
+        $scratchHoldsData = false;
+        $failure = null;
         try {
-            $database = $context->database($scratch);
             $context->step(sprintf('Copying the "%s" database into the scratch database', $production));
             $database->dump($productionDb, $work);
             $database->dropAllTables($scratchDb);
+            $scratchHoldsData = true;
             $database->import($scratchDb, $work);
             @unlink($work);
 
@@ -63,12 +66,17 @@ final class Sanitizer
             $arguments = array_merge(['sql:sanitize', '--yes'], $config->stringList('sanitize.arguments'));
             $context->drush($config)->mustRun($layout->releaseDir($production, $release), $layout->envFile($scratch), null, $arguments);
 
+            // "drush sql:sanitize" gives every account the same known password. Remove passwords
+            // altogether instead: on copies of production people log in with one-time links.
+            if (in_array('users_field_data', $database->tables($scratchDb), true)) {
+                $database->execute($scratchDb, 'UPDATE users_field_data SET pass = NULL');
+            }
+
             $statements = $config->stringList('sanitize.sql');
             if ($statements !== []) {
                 $context->step(sprintf('Running %d project-specific sanitizing statements', count($statements)));
-                $pdo = $database->connect($scratchDb);
                 foreach ($statements as $statement) {
-                    $pdo->exec($statement);
+                    $database->execute($scratchDb, $statement);
                 }
             }
 
@@ -83,13 +91,29 @@ final class Sanitizer
                 'sha256' => hash_file('sha256', $target),
             ];
             file_put_contents($layout->sanitizedMeta(), json_encode($meta, JSON_PRETTY_PRINT) . "\n");
-            $database->dropAllTables($scratchDb);
             $context->step(sprintf('Sanitized dump ready (%s kB)', number_format((float) $meta['bytes'] / 1024, 0, '.', ' ')));
 
             return $meta;
+        } catch (\Throwable $e) {
+            $failure = $e;
+
+            throw $e;
         } finally {
             if (is_file($work)) {
                 @unlink($work);
+            }
+            // Whatever happened above, the scratch database must not keep a copy of production.
+            if ($scratchHoldsData) {
+                try {
+                    $database->dropAllTables($scratchDb);
+                } catch (\Throwable $cleanup) {
+                    $context->output->writeln('<error>The scratch database could not be emptied and may still hold production data: ' . $cleanup->getMessage() . '</error>');
+                    if ($failure === null) {
+                        $lock->release();
+
+                        throw new \RuntimeException('Sanitizing finished, but the scratch database could not be emptied: ' . $cleanup->getMessage(), 0, $cleanup);
+                    }
+                }
             }
             $lock->release();
         }

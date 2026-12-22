@@ -18,6 +18,7 @@ class Drush
 
     /**
      * @param list<string> $arguments
+     * @param array<string, string> $env extra environment variables, the place for values that must not be arguments
      */
     public function run(
         string $releaseDir,
@@ -27,12 +28,14 @@ class Drush
         bool $stream = true,
         ?float $timeout = 1800.0,
         ?string $input = null,
+        array $env = [],
     ): ShellResult {
-        return $this->shell->run($this->command($releaseDir, $uri, $arguments), $releaseDir, $this->environment($envFile), $input, $timeout, $stream);
+        return $this->shell->run($this->command($releaseDir, $uri, $arguments), $releaseDir, $env + $this->environment($envFile), $input, $timeout, $stream);
     }
 
     /**
      * @param list<string> $arguments
+     * @param array<string, string> $env extra environment variables, the place for values that must not be arguments
      */
     public function mustRun(
         string $releaseDir,
@@ -42,8 +45,9 @@ class Drush
         bool $stream = true,
         ?float $timeout = 1800.0,
         ?string $input = null,
+        array $env = [],
     ): ShellResult {
-        return $this->shell->mustRun($this->command($releaseDir, $uri, $arguments), $releaseDir, $this->environment($envFile), $input, $timeout, $stream);
+        return $this->shell->mustRun($this->command($releaseDir, $uri, $arguments), $releaseDir, $env + $this->environment($envFile), $input, $timeout, $stream);
     }
 
     /**
