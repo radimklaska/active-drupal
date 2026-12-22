@@ -14,7 +14,7 @@ class Drush
 {
     /**
      * @param string $php command or path of the PHP to run Drush with
-     * @param string|null $pathDir directory this class may keep a "php" link in, see environment()
+     * @param string|null $pathDir directory this class may keep a "php" command in, see pathWithPhp()
      */
     public function __construct(private readonly Shell $shell, private readonly string $php, private readonly ?string $pathDir = null)
     {
@@ -115,15 +115,18 @@ class Drush
         if ($php === null) {
             return null;
         }
-        $link = $this->pathDir . '/php';
-        if (@readlink($link) !== $php) {
+        // A small script and not a link: hosts may forbid links to files of another owner.
+        $wrapper = $this->pathDir . '/php';
+        $script = "#!/bin/sh\nexec " . escapeshellarg($php) . ' "$@"' . "\n";
+        if (is_link($wrapper) || !is_file($wrapper) || file_get_contents($wrapper) !== $script) {
             if (!is_dir($this->pathDir)) {
                 mkdir($this->pathDir, 0700, true);
             }
-            // Replace the link in one step: another deploy may be using it right now.
-            $temporary = $link . '.' . bin2hex(random_bytes(4));
-            symlink($php, $temporary);
-            rename($temporary, $link);
+            // Replace it in one step: another deploy may be using it right now.
+            $temporary = $wrapper . '.' . bin2hex(random_bytes(4));
+            file_put_contents($temporary, $script);
+            chmod($temporary, 0700);
+            rename($temporary, $wrapper);
         }
 
         return $this->pathDir . PATH_SEPARATOR . (getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin');
@@ -132,7 +135,11 @@ class Drush
     private function resolve(string $command): ?string
     {
         if (str_contains($command, '/')) {
-            return is_executable($command) ? (realpath($command) ?: $command) : null;
+            if (!is_executable($command)) {
+                return null;
+            }
+
+            return str_starts_with($command, '/') ? $command : (realpath($command) ?: null);
         }
         foreach (explode(PATH_SEPARATOR, (string) getenv('PATH')) as $directory) {
             if ($directory !== '' && is_executable($directory . '/' . $command) && !is_dir($directory . '/' . $command)) {

@@ -56,6 +56,11 @@ class Shell
         bool $stream = false,
     ): ShellResult {
         $this->output->writeln('<comment>$ ' . $this->describe($command) . '</comment>', OutputInterface::VERBOSITY_VERBOSE);
+        if ($cwd !== null) {
+            // Some programs, Drush among them, take the working directory from this variable
+            // and not from the process. Over SSH it still names the home directory.
+            $env += ['PWD' => $cwd];
+        }
         $process = new Process($command, $cwd, $env === [] ? null : $env, $input, $timeout);
         $callback = null;
         if ($stream) {

@@ -13,7 +13,7 @@ final class DrushTest extends TestCase
 {
     use TempDirTrait;
 
-    private const REPORT = '<?php echo json_encode(["script" => __FILE__, "arguments" => array_slice($argv, 1), "php" => trim((string) shell_exec("command -v php")), "env" => getenv("ACTIVE_DRUPAL_ENV_FILE")]);';
+    private const REPORT = '<?php echo json_encode(["script" => __FILE__, "arguments" => array_slice($argv, 1), "php" => trim((string) shell_exec("command -v php")), "php_runs" => trim((string) shell_exec("php -r \'echo PHP_VERSION;\'")), "env" => getenv("ACTIVE_DRUPAL_ENV_FILE"), "pwd" => getenv("PWD")]);';
 
     private function release(string ...$files): string
     {
@@ -39,6 +39,7 @@ final class DrushTest extends TestCase
         self::assertSame($release . '/vendor/bin/drush.php', $report['script']);
         self::assertSame(['--root=' . $release . '/web', '--no-interaction', '--uri=https://example.com', 'status', '--field=x'], $report['arguments']);
         self::assertSame('/somewhere/env.php', $report['env']);
+        self::assertSame($release, $report['pwd'], 'Drush takes its working directory from PWD.');
     }
 
     public function testFallsBackToThePackageItselfAndTellsWhenDrushIsMissing(): void
@@ -62,11 +63,14 @@ final class DrushTest extends TestCase
         $report = json_decode((new Drush(new Shell(), $other, $pathDir))->mustRun($release, '/e', null, ['deploy'], false)->output, true);
 
         self::assertSame($pathDir . '/php', $report['php']);
-        self::assertSame(realpath($other), realpath((string) readlink($pathDir . '/php')));
+        self::assertSame(PHP_VERSION, $report['php_runs']);
+        self::assertStringContainsString("exec '" . $other . "'", (string) file_get_contents($pathDir . '/php'));
+        self::assertFalse(is_link($pathDir . '/php'), 'Hosts may forbid links to files of another owner.');
+        self::assertSame('0700', substr(sprintf('%o', fileperms($pathDir . '/php')), -4));
 
-        // Asking again with another PHP moves the link.
+        // Asking again with another PHP replaces the command.
         (new Drush(new Shell(), PHP_BINARY, $pathDir))->mustRun($release, '/e', null, ['deploy'], false);
-        self::assertSame(realpath(PHP_BINARY), readlink($pathDir . '/php'));
+        self::assertStringContainsString("exec '" . PHP_BINARY . "'", (string) file_get_contents($pathDir . '/php'));
         self::assertSame(['php'], array_values(array_diff((array) scandir($pathDir), ['.', '..'])));
     }
 }
