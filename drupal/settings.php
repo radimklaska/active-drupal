@@ -45,6 +45,27 @@
   $production = $type === 'production';
   $web = PHP_SAPI !== 'cli';
 
+  // "www.example.com" and "example.com" are one site with one address. Hosts serve both from
+  // the same directory: send the other spelling to the one this environment is known by.
+  if ($web) {
+    $hosts = array_map('strtolower', array_map('strval', (array) ($env['hosts'] ?? [])));
+    $asked = strtolower((string) preg_replace('/:\d+$/', '', (string) ($_SERVER['HTTP_HOST'] ?? '')));
+    if ($asked !== '' && !in_array($asked, $hosts, TRUE)) {
+      $other = str_starts_with($asked, 'www.') ? substr($asked, 4) : 'www.' . $asked;
+      if (in_array($other, $hosts, TRUE)) {
+        $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+        // Only a path on this site may follow the host name.
+        if (!str_starts_with($uri, '/') || str_starts_with($uri, '//') || preg_match('/[\x00-\x20\\\\]/', $uri) === 1) {
+          $uri = '/';
+        }
+        $scheme = str_starts_with((string) ($env['url'] ?? ''), 'http://') ? 'http' : 'https';
+        header('Location: ' . $scheme . '://' . $other . $uri, TRUE, 301);
+        header('Cache-Control: max-age=3600');
+        exit;
+      }
+    }
+  }
+
   // Keep environments that are not production away from the public and from search engines.
   if ($web && !$production) {
     header('X-Robots-Tag: noindex, nofollow, noarchive');

@@ -56,6 +56,10 @@ final class BackupAndSanitizeTest extends TestCase
         self::assertCount(1, $backups);
         self::assertSame('before-change', $backups[0]['label']);
         self::assertEqualsCanonicalizing(['db', 'files'], $backups[0]['kinds']);
+        // Times are in UTC whatever the time zone of the host: the id is made from the same moment.
+        self::assertMatchesRegularExpression('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', $backups[0]['time']);
+        $fromId = \DateTimeImmutable::createFromFormat('Ymd-His', substr($backups[0]['id'], 0, 15), new \DateTimeZone('UTC'));
+        self::assertLessThan(120, abs((new \DateTimeImmutable($backups[0]['time']))->getTimestamp() - $fromId->getTimestamp()));
 
         // Damage the site, then restore.
         $sandbox->database->put($db, ['tables' => ['config'], 'log' => ['broken']]);

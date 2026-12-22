@@ -100,7 +100,7 @@ final class WebRequestTest extends TestCase
      */
     private function get(string $path, array $headers = []): array
     {
-        $context = stream_context_create(['http' => ['ignore_errors' => true, 'header' => implode("\r\n", $headers), 'timeout' => 10]]);
+        $context = stream_context_create(['http' => ['ignore_errors' => true, 'follow_location' => 0, 'header' => implode("\r\n", $headers), 'timeout' => 10]]);
         $body = (string) file_get_contents($this->base . $path, false, $context);
         $responseHeaders = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
         preg_match('#^HTTP/\S+ (\d{3})#', $responseHeaders[0] ?? '', $matches);
@@ -131,6 +131,35 @@ final class WebRequestTest extends TestCase
     private static function basic(string $user, string $password): string
     {
         return 'Authorization: Basic ' . base64_encode($user . ':' . $password);
+    }
+
+    public function testTheOtherSpellingOfTheHostNameIsSentToTheRightOne(): void
+    {
+        $this->serve(['hosts' => ['example.com'], 'url' => 'https://example.com'] + $this->environment('prod', 'production'));
+
+        $www = $this->get('/about?page=2', ['Host: www.example.com']);
+        self::assertSame(301, $www['status']);
+        self::assertNotEmpty(preg_grep('#^Location: https://example\.com/about\?page=2$#i', $www['headers']), implode("\n", $www['headers']));
+        self::assertSame('', $www['body']);
+
+        // A path that would leave the site is not passed on.
+        $away = $this->get('//elsewhere.example.org/', ['Host: WWW.example.com:443']);
+        self::assertNotEmpty(preg_grep('#^Location: https://example\.com/$#i', $away['headers']), implode("\n", $away['headers']));
+
+        // The name the environment is known by is served, and unknown names are left to Drupal.
+        self::assertSame(200, $this->get('/', ['Host: example.com'])['status']);
+        $unknown = $this->get('/', ['Host: www.other.example.org']);
+        self::assertSame(200, $unknown['status']);
+        self::assertEmpty(preg_grep('#^Location:#i', $unknown['headers']));
+    }
+
+    public function testASiteKnownWithWwwGetsVisitorsOfTheBareName(): void
+    {
+        $this->serve(['hosts' => ['www.example.com'], 'url' => 'https://www.example.com'] + $this->environment('prod', 'production'));
+
+        $bare = $this->get('/x', ['Host: example.com']);
+        self::assertSame(301, $bare['status']);
+        self::assertNotEmpty(preg_grep('#^Location: https://www\.example\.com/x$#i', $bare['headers']), implode("\n", $bare['headers']));
     }
 
     public function testEnvironmentThatIsNotProductionAsksForItsCredentials(): void

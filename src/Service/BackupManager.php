@@ -128,7 +128,22 @@ final class BackupManager
     }
 
     /**
-     * @return list<array{id: string, env: string, label: string, time: string, kinds: list<string>}> newest first
+     * Restic reports times in the time zone of the host. Everything this tool shows is in UTC.
+     */
+    private static function utc(string $time): string
+    {
+        try {
+            // Restic writes nanoseconds, more digits than PHP reads.
+            return (new \DateTimeImmutable((string) preg_replace('/\.\d+/', '', $time, 1)))
+                ->setTimezone(new \DateTimeZone('UTC'))
+                ->format('Y-m-d\TH:i:s\Z');
+        } catch (\Exception) {
+            return $time;
+        }
+    }
+
+    /**
+     * @return list<array{id: string, env: string, label: string, time: string, kinds: list<string>}> newest first, times in UTC
      */
     public function listBackups(?string $env = null, bool $offsite = false): array
     {
@@ -153,7 +168,7 @@ final class BackupManager
             if (!isset($tags['id'], $tags['kind'])) {
                 continue;
             }
-            $backups[$tags['id']] ??= ['id' => $tags['id'], 'env' => $tags['env'] ?? '', 'label' => $tags['label'] ?? '', 'time' => (string) ($snapshot['time'] ?? ''), 'kinds' => [], 'snapshots' => []];
+            $backups[$tags['id']] ??= ['id' => $tags['id'], 'env' => $tags['env'] ?? '', 'label' => $tags['label'] ?? '', 'time' => self::utc((string) ($snapshot['time'] ?? '')), 'kinds' => [], 'snapshots' => []];
             $backups[$tags['id']]['kinds'][] = $tags['kind'];
             $backups[$tags['id']]['snapshots'][$tags['kind']] = (string) ($snapshot['id'] ?? '');
         }
