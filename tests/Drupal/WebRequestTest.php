@@ -143,7 +143,8 @@ final class WebRequestTest extends TestCase
         self::assertSame('', $www['body']);
 
         // A path that would leave the site is not passed on.
-        $away = $this->get('//elsewhere.example.org/', ['Host: WWW.example.com:443']);
+        // (No dot in it: PHP's built-in server takes a path with a dot for a file and never asks the site.)
+        $away = $this->get('//elsewhere/', ['Host: WWW.example.com:443']);
         self::assertNotEmpty(preg_grep('#^Location: https://example\.com/$#i', $away['headers']), implode("\n", $away['headers']));
 
         // The name the environment is known by is served, and unknown names are left to Drupal.
