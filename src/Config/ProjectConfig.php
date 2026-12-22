@@ -1,0 +1,294 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ActiveDrupal\Config;
+
+use Symfony\Component\Yaml\Exception\ParseException;
+use Symfony\Component\Yaml\Yaml;
+
+/**
+ * The project configuration read from active-drupal.yml.
+ */
+final class ProjectConfig
+{
+    public const FILE_NAME = 'active-drupal.yml';
+
+    private const NAME_PATTERN = '/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/D';
+    private const HOST_PATTERN = '/^(?=.{1,253}\z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/D';
+    private const ADAPTERS = ['active24', 'generic'];
+
+    /**
+     * @param array<string, array{type: string, host: ?string}> $environments
+     * @param array<string, mixed> $raw
+     */
+    private function __construct(
+        public readonly string $project,
+        public readonly string $domain,
+        public readonly string $adapter,
+        public readonly string $hostRoot,
+        public readonly string $hostPhp,
+        public readonly string $domainDir,
+        private readonly array $environments,
+        public readonly bool $previewsEnabled,
+        public readonly int $previewsMax,
+        public readonly int $previewsTtlDays,
+        public readonly string $databasePrefix,
+        public readonly string $databaseHost,
+        public readonly int $databasePort,
+        public readonly string $databaseType,
+        public readonly string $databaseProvision,
+        private readonly array $raw,
+    ) {
+    }
+
+    public static function load(string $file): self
+    {
+        if (!is_file($file)) {
+            throw new ConfigException(sprintf('Configuration file not found: %s', $file));
+        }
+        try {
+            $data = Yaml::parseFile($file);
+        } catch (ParseException $e) {
+            throw new ConfigException(sprintf('Cannot parse %s: %s', $file, $e->getMessage()), 0, $e);
+        }
+        if (!is_array($data)) {
+            throw new ConfigException(sprintf('%s must contain a YAML mapping.', $file));
+        }
+
+        return self::fromArray($data);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    public static function fromArray(array $data): self
+    {
+        $project = self::requireString($data, 'project');
+        if (preg_match(self::NAME_PATTERN, $project) !== 1 || strlen($project) > 40) {
+            throw new ConfigException('"project" must use lower-case letters, digits and dashes, start with a letter and be at most 40 characters.');
+        }
+        $domain = strtolower(self::requireString($data, 'domain'));
+        self::assertHostName($domain, 'domain');
+
+        $host = self::section($data, 'host');
+        $adapter = (string) ($host['adapter'] ?? 'active24');
+        if (!in_array($adapter, self::ADAPTERS, true)) {
+            throw new ConfigException(sprintf('"host.adapter" must be one of: %s.', implode(', ', self::ADAPTERS)));
+        }
+        $hostRoot = rtrim((string) ($host['root'] ?? 'active-drupal'), '/');
+        self::assertSafePath($hostRoot, 'host.root');
+        $hostPhp = (string) ($host['php'] ?? 'php');
+        if (preg_match('#^[A-Za-z0-9_./-]+$#D', $hostPhp) !== 1) {
+            throw new ConfigException('"host.php" must be a command name or path without spaces.');
+        }
+        $domainDir = rtrim((string) ($host['domain_dir'] ?? $domain), '/');
+        self::assertSafePath($domainDir, 'host.domain_dir');
+
+        $environments = [];
+        $declared = self::section($data, 'environments');
+        if ($declared === []) {
+            $declared = ['prod' => ['type' => Environment::TYPE_PRODUCTION], 'dev' => ['type' => Environment::TYPE_DEVELOPMENT]];
+        }
+        $productionCount = 0;
+        foreach ($declared as $name => $settings) {
+            $name = EnvironmentName::assertValid((string) $name);
+            if ($name === EnvironmentName::SCRATCH || EnvironmentName::previewNumber($name) !== null) {
+                throw new ConfigException(sprintf('Environment name "%s" is reserved.', $name));
+            }
+            $settings = is_array($settings) ? $settings : [];
+            $type = (string) ($settings['type'] ?? ($name === 'prod' ? Environment::TYPE_PRODUCTION : Environment::TYPE_DEVELOPMENT));
+            if (!in_array($type, [Environment::TYPE_PRODUCTION, Environment::TYPE_DEVELOPMENT], true)) {
+                throw new ConfigException(sprintf('"environments.%s.type" must be "production" or "development".', $name));
+            }
+            $productionCount += $type === Environment::TYPE_PRODUCTION ? 1 : 0;
+            $envHost = isset($settings['host']) ? strtolower((string) $settings['host']) : null;
+            if ($envHost !== null) {
+                self::assertHostName($envHost, sprintf('environments.%s.host', $name));
+            }
+            $environments[$name] = ['type' => $type, 'host' => $envHost];
+        }
+        if ($productionCount > 1) {
+            throw new ConfigException('Only one environment may have type "production".');
+        }
+
+        $previews = self::section($data, 'previews');
+        $database = self::section($data, 'database');
+        $prefix = (string) ($database['prefix'] ?? str_replace('-', '_', $project));
+        if (preg_match('/^[a-z][a-z0-9_]{0,23}$/D', $prefix) !== 1) {
+            throw new ConfigException('"database.prefix" must use lower-case letters, digits and underscores, start with a letter and be at most 24 characters.');
+        }
+        $databaseHost = (string) ($database['host'] ?? 'localhost');
+        if (preg_match('/^[A-Za-z0-9._-]+$/D', $databaseHost) !== 1) {
+            throw new ConfigException('"database.host" must be a host name or an IP address.');
+        }
+        $provision = (string) ($database['provision'] ?? ($adapter === 'active24' ? 'active24' : 'manual'));
+        if (!in_array($provision, ['active24', 'manual'], true)) {
+            throw new ConfigException('"database.provision" must be "active24" or "manual".');
+        }
+        $databaseType = (string) ($database['type'] ?? 'mariadb114');
+        if (preg_match('/^[a-z0-9]+$/D', $databaseType) !== 1) {
+            throw new ConfigException('"database.type" must use lower-case letters and digits only.');
+        }
+
+        return new self(
+            $project,
+            $domain,
+            $adapter,
+            $hostRoot,
+            $hostPhp,
+            $domainDir,
+            $environments,
+            (bool) ($previews['enabled'] ?? true),
+            self::intInRange($previews['max'] ?? 3, 0, 50, 'previews.max'),
+            self::intInRange($previews['ttl_days'] ?? 14, 1, 365, 'previews.ttl_days'),
+            $prefix,
+            $databaseHost,
+            self::intInRange($database['port'] ?? 3306, 1, 65535, 'database.port'),
+            $databaseType,
+            $provision,
+            $data,
+        );
+    }
+
+    /**
+     * @return list<string> names of the environments declared in the file
+     */
+    public function declaredEnvironments(): array
+    {
+        return array_keys($this->environments);
+    }
+
+    public function productionEnvironment(): ?string
+    {
+        foreach ($this->environments as $name => $settings) {
+            if ($settings['type'] === Environment::TYPE_PRODUCTION) {
+                return $name;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Resolves a declared environment, a preview ("pr-12") or the scratch environment.
+     */
+    public function environment(string $name): Environment
+    {
+        EnvironmentName::assertValid($name);
+        $databaseName = $this->databasePrefix . '_' . str_replace('-', '_', $name);
+
+        if (isset($this->environments[$name])) {
+            $settings = $this->environments[$name];
+            $host = $settings['host'] ?? ($settings['type'] === Environment::TYPE_PRODUCTION ? $this->domain : $name . '.' . $this->domain);
+
+            return new Environment($name, $settings['type'], $host, $databaseName);
+        }
+        if ($name === EnvironmentName::SCRATCH) {
+            return new Environment($name, Environment::TYPE_SCRATCH, null, $databaseName);
+        }
+        if (EnvironmentName::previewNumber($name) !== null) {
+            if (!$this->previewsEnabled) {
+                throw new ConfigException('Preview environments are disabled in the project configuration.');
+            }
+
+            return new Environment($name, Environment::TYPE_PREVIEW, $name . '.' . $this->domain, $databaseName);
+        }
+
+        throw new ConfigException(sprintf(
+            'Unknown environment "%s". Declared: %s. Previews are named "pr-<number>".',
+            $name,
+            implode(', ', $this->declaredEnvironments())
+        ));
+    }
+
+    /**
+     * Reads an optional setting by dotted path, e.g. "deploy.keep_releases".
+     */
+    public function get(string $path, mixed $default = null): mixed
+    {
+        $value = $this->raw;
+        foreach (explode('.', $path) as $key) {
+            if (!is_array($value) || !array_key_exists($key, $value)) {
+                return $default;
+            }
+            $value = $value[$key];
+        }
+
+        return $value;
+    }
+
+    public function int(string $path, int $default, int $min, int $max): int
+    {
+        return self::intInRange($this->get($path, $default), $min, $max, $path);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function stringList(string $path): array
+    {
+        $value = $this->get($path, []);
+        if (!is_array($value)) {
+            throw new ConfigException(sprintf('"%s" must be a list.', $path));
+        }
+
+        return array_values(array_map(static function (mixed $item) use ($path): string {
+            if (!is_string($item) || trim($item) === '') {
+                throw new ConfigException(sprintf('"%s" must contain non-empty strings only.', $path));
+            }
+
+            return $item;
+        }, $value));
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private static function requireString(array $data, string $key): string
+    {
+        if (!isset($data[$key]) || !is_string($data[$key]) || trim($data[$key]) === '') {
+            throw new ConfigException(sprintf('Missing required setting "%s".', $key));
+        }
+
+        return trim($data[$key]);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     *
+     * @return array<string, mixed>
+     */
+    private static function section(array $data, string $key): array
+    {
+        $value = $data[$key] ?? [];
+        if (!is_array($value)) {
+            throw new ConfigException(sprintf('"%s" must be a mapping.', $key));
+        }
+
+        return $value;
+    }
+
+    private static function assertHostName(string $value, string $setting): void
+    {
+        if (preg_match(self::HOST_PATTERN, $value) !== 1) {
+            throw new ConfigException(sprintf('"%s" must be a host name such as example.com.', $setting));
+        }
+    }
+
+    private static function assertSafePath(string $value, string $setting): void
+    {
+        if ($value === '' || preg_match('#^/?[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$#D', $value) !== 1 || preg_match('#(^|/)\.\.?(/|$)#', $value) === 1) {
+            throw new ConfigException(sprintf('"%s" must be a plain path (relative to the home directory, or absolute) without "..".', $setting));
+        }
+    }
+
+    private static function intInRange(mixed $value, int $min, int $max, string $setting): int
+    {
+        if (!is_int($value) || $value < $min || $value > $max) {
+            throw new ConfigException(sprintf('"%s" must be a whole number between %d and %d.', $setting, $min, $max));
+        }
+
+        return $value;
+    }
+}

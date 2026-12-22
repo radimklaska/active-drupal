@@ -1,0 +1,102 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ActiveDrupal\Host;
+
+use Symfony\Component\Console\Output\NullOutput;
+use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
+use Symfony\Component\Process\Process;
+
+/**
+ * Runs external programs.
+ *
+ * Commands are always given as argument lists and never pass through a shell.
+ * Secrets must travel in $env or $input, not in arguments: arguments are
+ * printed and are visible to other processes.
+ */
+class Shell
+{
+    private OutputInterface $output;
+
+    public function __construct(?OutputInterface $output = null)
+    {
+        $this->output = $output ?? new NullOutput();
+    }
+
+    public function setOutput(OutputInterface $output): void
+    {
+        $this->output = $output;
+    }
+
+    /**
+     * @param list<string> $command
+     * @param array<string, string> $env additional environment variables
+     */
+    public function run(
+        array $command,
+        ?string $cwd = null,
+        array $env = [],
+        ?string $input = null,
+        ?float $timeout = 3600.0,
+        bool $stream = false,
+    ): ShellResult {
+        $this->output->writeln('<comment>$ ' . $this->describe($command) . '</comment>', OutputInterface::VERBOSITY_VERBOSE);
+        $process = new Process($command, $cwd, $env === [] ? null : $env, $input, $timeout);
+        $callback = null;
+        if ($stream) {
+            $callback = function (string $type, string $buffer): void {
+                foreach (preg_split('/\R/', rtrim($buffer, "\r\n")) ?: [] as $line) {
+                    $this->output->writeln('  | ' . $line, OutputInterface::OUTPUT_RAW);
+                }
+            };
+        }
+        try {
+            $process->run($callback);
+        } catch (ProcessTimedOutException $e) {
+            return new ShellResult(124, $process->getOutput(), $process->getErrorOutput() . "\nTimed out after " . (int) $timeout . ' seconds.');
+        }
+
+        return new ShellResult((int) $process->getExitCode(), $process->getOutput(), $process->getErrorOutput());
+    }
+
+    /**
+     * Like run(), but a non-zero exit code raises a ShellException.
+     *
+     * @param list<string> $command
+     * @param array<string, string> $env
+     */
+    public function mustRun(
+        array $command,
+        ?string $cwd = null,
+        array $env = [],
+        ?string $input = null,
+        ?float $timeout = 3600.0,
+        bool $stream = false,
+    ): ShellResult {
+        $result = $this->run($command, $cwd, $env, $input, $timeout, $stream);
+        if (!$result->successful()) {
+            $tail = trim(implode("\n", array_slice(preg_split('/\R/', trim($result->errorOutput . "\n" . $result->output)) ?: [], -15)));
+            throw new ShellException(sprintf(
+                "Command failed with exit code %d: %s%s",
+                $result->exitCode,
+                $this->describe($command),
+                $tail === '' ? '' : "\n" . $tail
+            ), $result);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param list<string> $command
+     */
+    private function describe(array $command): string
+    {
+        return implode(' ', array_map(
+            static fn (string $argument): string => preg_match('#^[A-Za-z0-9_./:=@%+,-]+$#D', $argument) === 1 ? $argument : escapeshellarg($argument),
+            $command
+        ));
+    }
+}
