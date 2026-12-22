@@ -21,6 +21,9 @@ final class DatabasePool
     public const KIND_PREVIEW = 'preview';
     public const KIND_SCRATCH = 'scratch';
 
+    /** How long credentials that are only written down belong to the run that wrote them. */
+    public const RESERVATION_SECONDS = 900;
+
     public function __construct(private readonly Layout $layout, private readonly int $lockWaitSeconds = 300)
     {
     }
@@ -90,15 +93,29 @@ final class DatabasePool
 
     /**
      * Marks pending credentials as belonging to a database that exists. Call it inside locked().
+     *
+     * @param array<string, mixed> $verified the settings that were just used to log in
+     *
+     * @return bool false when the stored credentials are no longer the verified ones
      */
-    public function confirm(string $name): void
+    public function confirm(string $name, array $verified): bool
     {
         $all = $this->read();
         if (!isset($all[$name])) {
             throw new \RuntimeException(sprintf('No credentials are stored for database "%s".', $name));
         }
-        unset($all[$name]['pending']);
+        if (empty($all[$name]['pending'])) {
+            return true;
+        }
+        foreach (['host', 'port', 'name', 'user', 'password'] as $key) {
+            if (!hash_equals((string) ($all[$name][$key] ?? ''), (string) ($verified[$key] ?? ''))) {
+                return false;
+            }
+        }
+        unset($all[$name]['pending'], $all[$name]['owner'], $all[$name]['reserved_at']);
         $this->write($all);
+
+        return true;
     }
 
     /**
@@ -127,11 +144,13 @@ final class DatabasePool
     /**
      * Stores, or replaces, the settings of one database. Call it inside locked().
      *
-     * With $pending the credentials are only written down: see pending().
+     * With $pending the credentials are only written down: see pending(). They then belong to
+     * $owner for RESERVATION_SECONDS; nobody else may replace them in that time.
      *
+     * @throws DatabaseBusyException
      * @param array<string, mixed> $settings keys: host, port, name, user, password
      */
-    public function put(array $settings, string $kind, bool $pending = false): void
+    public function put(array $settings, string $kind, bool $pending = false, string $owner = ''): void
     {
         Database::assertComplete($settings);
         if (!in_array($kind, [self::KIND_ENVIRONMENT, self::KIND_PREVIEW, self::KIND_SCRATCH], true)) {
@@ -139,8 +158,16 @@ final class DatabasePool
         }
         $all = $this->read();
         $name = (string) $settings['name'];
-        if ($pending && isset($all[$name]) && empty($all[$name]['pending'])) {
-            throw new \RuntimeException(sprintf('Database "%s" is registered already; its credentials are kept.', $name));
+        if ($pending && isset($all[$name])) {
+            if (empty($all[$name]['pending'])) {
+                throw new \RuntimeException(sprintf('Database "%s" is registered already; its credentials are kept.', $name));
+            }
+            // Credentials written down by another run may be about to be used to create the
+            // database. Replacing them now would leave a database with a password nobody has.
+            $age = time() - (int) ($all[$name]['reserved_at'] ?? 0);
+            if (($all[$name]['owner'] ?? '') !== $owner && $age < self::RESERVATION_SECONDS) {
+                throw new DatabaseBusyException(sprintf('Another run is setting up database "%s" right now.', $name));
+            }
         }
         $all[$name] = [
             'host' => (string) $settings['host'],
@@ -150,7 +177,7 @@ final class DatabasePool
             'password' => (string) $settings['password'],
             'kind' => $kind,
             'added' => $all[$name]['added'] ?? gmdate('Y-m-d\TH:i:s\Z'),
-        ] + ($pending ? ['pending' => true] : []);
+        ] + ($pending ? ['pending' => true, 'owner' => $owner, 'reserved_at' => time()] : []);
         $this->write($all);
     }
 

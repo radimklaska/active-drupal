@@ -85,7 +85,7 @@ class Context
 
     public function drush(ProjectConfig $config): Drush
     {
-        return new Drush($this->shell(), $config->hostPhp);
+        return new Drush($this->shell(), $config->hostPhp, $this->layout()->binDir() . '/path');
     }
 
     public function adapter(ProjectConfig $config): HostAdapter

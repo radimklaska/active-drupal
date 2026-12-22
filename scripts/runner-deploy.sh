@@ -83,41 +83,47 @@ rsync --recursive --links --perms --checksum --delete --mkpath --compress \
   --rsh="ssh ${SSH_OPTIONS[*]}" "${link_dest[@]}" \
   "$release_local/" "$SSH_TARGET:$PLAN_RELEASE_DIR/"
 
-step "Checking the environment on the host"
-preflight="$(remote "${cli[@]}" env:preflight "$PLAN_ENV" </dev/null)"
-printf '%s' "$preflight" | jq -e 'type == "object" and (.allowed | type) == "boolean"' >/dev/null 2>&1 \
-  || die "The host answered the preflight in an unexpected form."
-if [ "$(printf '%s' "$preflight" | jq -r '.allowed')" != true ]; then
-  die "$(printf '%s' "$preflight" | jq -r '.reason | tostring' | tr -cd 'A-Za-z0-9 .,:;()"_-' | head -c 300)"
-fi
-if [ "$(printf '%s' "$preflight" | jq -r '.exists')" = true ]; then
-  log "Environment \"$PLAN_ENV\" exists."
-else
-  log "Environment \"$PLAN_ENV\" is new."
-fi
+# A name for this run: credentials it writes down on the host are its own for a while.
+RUN_OWNER="run-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+assert_match "$RUN_OWNER" '^[A-Za-z0-9._-]{1,80}$' "run name"
+
+# Asks the host what the environment still needs. Sets PREFLIGHT.
+preflight() {
+  PREFLIGHT="$(remote "${cli[@]}" env:preflight "$PLAN_ENV" </dev/null)"
+  printf '%s' "$PREFLIGHT" | jq -e 'type == "object" and (.allowed | type) == "boolean"' >/dev/null 2>&1 \
+    || die "The host answered the preflight in an unexpected form."
+  if [ "$(printf '%s' "$PREFLIGHT" | jq -r '.allowed')" != true ]; then
+    die "$(printf '%s' "$PREFLIGHT" | jq -r '.reason | tostring' | tr -cd 'A-Za-z0-9 .,:;()"_-' | head -c 300)"
+  fi
+}
 
 # Runs a toolkit command on the host, three times at most. Standard input is given to each try.
+# Exit code 75 means "somebody else is at it": that is passed on at once.
 remote_retry() {
-  local input attempt
+  local input attempt status
   input="$(cat)"
   for attempt in 1 2 3; do
-    if printf '%s' "$input" | remote "${cli[@]}" "$@"; then
-      return 0
-    fi
+    status=0
+    printf '%s' "$input" | remote "${cli[@]}" "$@" || status=$?
+    case "$status" in
+      0) return 0 ;;
+      75) return 75 ;;
+    esac
     warn "The host did not take the command (attempt $attempt)."
     sleep 10
   done
   return 1
 }
 
-while IFS= read -r database; do
-  [ -n "$database" ] || continue
+# Makes one database usable on the host. Returns 75 when another run is setting it up.
+provide_database() {
+  local database="$1" waiting status credentials
   assert_match "$database" "^${PLAN_DB_PREFIX}_[a-z0-9_]{1,40}\$" "database name from the host"
   if [ "$PLAN_PROVISION" != active24 ]; then
     die "Database $database is needed. Create it at your provider, then register it on the host: active-drupal database:register (see the documentation)."
   fi
   require_env ACTIVE24_API_KEY ACTIVE24_API_SECRET
-  waiting="$(printf '%s' "$preflight" | jq -r --arg name "$database" '(.pending // []) | index($name) != null')"
+  waiting="$(printf '%s' "$PREFLIGHT" | jq -r --arg name "$database" '(.pending // []) | index($name) != null')"
   status=0
   ACTIVE24_DOMAIN="$PLAN_DOMAIN" "$HERE/active24-db.sh" exists "$database" || status=$?
   case "$status" in
@@ -126,7 +132,11 @@ while IFS= read -r database; do
       # gets the credentials first; a run that stops after this point loses nothing.
       step "Creating database $database"
       credentials="$("$HERE/active24-db.sh" credentials "$database")"
-      if ! printf '%s' "$credentials" | remote_retry database:register --pending; then
+      status=0
+      printf '%s' "$credentials" | remote_retry database:register --pending "--owner=$RUN_OWNER" || status=$?
+      if [ "$status" = 75 ]; then
+        return 75
+      elif [ "$status" != 0 ]; then
         die "The credentials for $database could not be stored on the host. Nothing was created."
       fi
       if ! printf '%s' "$credentials" | ACTIVE24_DOMAIN="$PLAN_DOMAIN" ACTIVE24_DB_TYPE="$PLAN_DB_TYPE" "$HERE/active24-db.sh" create "$database" "active-drupal: $PLAN_PROJECT"; then
@@ -138,7 +148,7 @@ while IFS= read -r database; do
       if [ "$waiting" != true ]; then
         die "Database $database exists at the provider, but the host has no credentials for it. Register it on the host with \"active-drupal database:register\" (see the documentation); if its password is not known, the database cannot be used."
       fi
-      log "Database $database was created by an earlier run that did not finish."
+      log "Database $database was created by a run that has not finished: its credentials are on the host."
       ;;
     *)
       die "Could not ask the provider about database $database."
@@ -148,7 +158,33 @@ while IFS= read -r database; do
   if ! remote_retry database:confirm "$database" </dev/null; then
     die "The host cannot log in to database $database with the stored credentials."
   fi
-done < <(printf '%s' "$preflight" | jq -r '.database // empty, .scratch_database // empty')
+}
+
+step "Checking the environment on the host"
+preflight
+if [ "$(printf '%s' "$PREFLIGHT" | jq -r '.exists')" = true ]; then
+  log "Environment \"$PLAN_ENV\" exists."
+else
+  log "Environment \"$PLAN_ENV\" is new."
+fi
+
+# Several deploys may want the same database at once, for example the first two to a new
+# project. Whoever comes second waits for the first to finish and then finds nothing to do.
+for round in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+  mapfile -t needed < <(printf '%s' "$PREFLIGHT" | jq -r '.database // empty, .scratch_database // empty')
+  [ "${#needed[@]}" -gt 0 ] || break
+  busy=0
+  for database in "${needed[@]}"; do
+    status=0
+    provide_database "$database" || status=$?
+    [ "$status" = 0 ] || busy=1
+  done
+  [ "$busy" = 1 ] || break
+  [ "$round" != 15 ] || die "Another run has been setting up a database of this project for several minutes. Run the deploy again when it has finished."
+  log "Another run is setting up a database this deploy needs. Waiting for it."
+  sleep 20
+  preflight
+done
 
 settings='{}'
 if [ "$PLAN_PROTECT" = true ] && [ -n "${PREVIEW_AUTH:-}" ]; then

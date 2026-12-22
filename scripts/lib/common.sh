@@ -13,8 +13,9 @@ SSH_TARGET=""
 
 log()  { printf '%s\n' "$*"; }
 step() { printf '\n==> %s\n' "$*"; }
-warn() { printf 'Warning: %s\n' "$*" >&2; if [ -n "${GITHUB_ACTIONS:-}" ]; then printf '::warning::%s\n' "$*"; fi; }
-die()  { printf 'Error: %s\n' "$*" >&2; if [ -n "${GITHUB_ACTIONS:-}" ]; then printf '::error::%s\n' "$*"; fi; exit 1; }
+warn() { printf 'Warning: %s\n' "$*" >&2; if [ -n "${GITHUB_ACTIONS:-}" ]; then printf '::warning::%s\n' "$*" >&2; fi; }
+# Everything goes to standard error: a caller that captures the output must never get a message as data.
+die()  { printf 'Error: %s\n' "$*" >&2; if [ -n "${GITHUB_ACTIONS:-}" ]; then printf '::error::%s\n' "$*" >&2; fi; exit 1; }
 
 need() {
   local tool

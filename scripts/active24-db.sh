@@ -118,10 +118,7 @@ find_database() {
 
 # 40 random characters from a 62-letter alphabet. The database server is reachable from the internet.
 new_password() {
-  local password
-  password="$(python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(40)))')"
-  [ "${#password}" = 40 ] || die "Could not generate a password."
-  printf '%s' "$password"
+  python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(40)), end="")'
 }
 
 # The provider allows 15 characters for the name of a database user, fewer than a readable
@@ -142,7 +139,10 @@ esac
 if [ "$command" = credentials ]; then
   user="$(user_for "$name")"
   assert_match "$user" '^ad[0-9a-f]{13}$' "database user name"
-  DB_NAME="$name" DB_USER="$user" DB_PASSWORD="$(new_password)" jq -cn '{name: env.DB_NAME, user: env.DB_USER, password: env.DB_PASSWORD}'
+  # Its own statement, so that a failure stops the script before anything is printed.
+  password="$(new_password)"
+  assert_match "$password" '^[A-Za-z0-9]{40}$' "generated password"
+  DB_NAME="$name" DB_USER="$user" DB_PASSWORD="$password" jq -cn '{name: env.DB_NAME, user: env.DB_USER, password: env.DB_PASSWORD}'
   exit 0
 fi
 
@@ -169,7 +169,7 @@ case "$command" in
     # The credentials come from "credentials", after they were stored where the site will read them.
     credentials="$(cat)"
     printf '%s' "$credentials" | jq -e --arg name "$name" \
-      'type == "object" and .name == $name and (.user | type) == "string" and (.password | type) == "string" and (.password | length) >= 20' >/dev/null 2>&1 \
+      'type == "object" and .name == $name and (.user | type) == "string" and (.password | type) == "string" and (.password | test("^[A-Za-z0-9]{40}$"))' >/dev/null 2>&1 \
       || die "Give the credentials of $name as JSON on standard input: the output of \"active24-db.sh credentials $name\"."
     user="$(printf '%s' "$credentials" | jq -r '.user')"
     assert_match "$user" '^[A-Za-z0-9_]{1,15}$' "database user name"

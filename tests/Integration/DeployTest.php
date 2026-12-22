@@ -390,6 +390,18 @@ final class DeployTest extends TestCase
         $second = (string) json_encode(['name' => 'demo_dev', 'user' => 'u2', 'password' => 'second-password']);
         self::assertSame(0, $sandbox->run($directory, ['command' => 'database:register', '--pending' => true], $second), $sandbox->lastOutput);
 
+        // But not while another run may be creating the database with what it wrote down.
+        $third = (string) json_encode(['name' => 'demo_dev', 'user' => 'u3', 'password' => 'third-password']);
+        self::assertSame(75, $sandbox->run($directory, ['command' => 'database:register', '--pending' => true, '--owner' => 'run-1'], $third));
+        self::assertStringContainsString('Another run', $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->run($directory, ['command' => 'database:register', '--pending' => true], $second), 'The run itself may try again.');
+        // A run that vanished does not block the database for ever.
+        $pool = EnvFile::read($sandbox->layout->databasePoolFile());
+        $pool['demo_dev']['reserved_at'] = time() - 3600;
+        EnvFile::write($sandbox->layout->databasePoolFile(), $pool);
+        self::assertSame(0, $sandbox->run($directory, ['command' => 'database:register', '--pending' => true, '--owner' => 'run-1'], $second), $sandbox->lastOutput);
+        self::assertSame(75, $sandbox->run($directory, ['command' => 'database:register', '--pending' => true, '--owner' => 'run-2'], $third));
+
         self::assertSame(0, $sandbox->run($directory, ['command' => 'database:confirm', 'name' => 'demo_dev']), $sandbox->lastOutput);
         self::assertSame(0, $sandbox->run($directory, ['command' => 'database:confirm', 'name' => 'demo_dev']), 'Confirming twice is harmless.');
         self::assertSame(1, $sandbox->run($directory, ['command' => 'database:confirm', 'name' => 'demo_prod']), 'Nothing to confirm.');
@@ -402,6 +414,28 @@ final class DeployTest extends TestCase
         self::assertSame('second-password', $database['password']);
         $sandbox->run($directory, ['command' => 'env:preflight', 'environment' => 'dev']);
         self::assertSame([], json_decode($sandbox->lastOutput, true)['pending']);
+        // Nothing about the reservation is kept once it is confirmed.
+        self::assertSame(
+            ['added', 'host', 'kind', 'name', 'password', 'port', 'user'],
+            (static function (array $entry): array { $keys = array_keys($entry); sort($keys); return $keys; })(EnvFile::read($sandbox->layout->databasePoolFile())['demo_dev']),
+        );
+    }
+
+    public function testConfirmationCoversOnlyTheCredentialsThatWereTried(): void
+    {
+        $sandbox = $this->sandbox(['sanitize' => ['enabled' => false]]);
+        $directory = $sandbox->layout->releaseDir('dev', $sandbox->upload('dev'));
+        $first = ['host' => 'db.example.com', 'port' => 3306, 'name' => 'demo_dev', 'user' => 'u1', 'password' => 'first-password'];
+        $sandbox->run($directory, ['command' => 'database:register', '--pending' => true], (string) json_encode($first));
+        $pool = $sandbox->context($directory)->databasePool();
+
+        // The credentials were replaced between the login and the confirmation.
+        $sandbox->run($directory, ['command' => 'database:register', '--pending' => true], (string) json_encode(['password' => 'other-password'] + $first));
+        self::assertFalse($pool->locked(static fn (): bool => $pool->confirm('demo_dev', $first)));
+        self::assertNull($pool->get('demo_dev'));
+
+        self::assertTrue($pool->locked(static fn (): bool => $pool->confirm('demo_dev', ['password' => 'other-password'] + $first)));
+        self::assertSame('other-password', $pool->get('demo_dev')['password']);
     }
 
     public function testDatabaseNamesOutsideTheProjectAreNotRegistered(): void

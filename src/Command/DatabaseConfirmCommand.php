@@ -32,12 +32,25 @@ final class DatabaseConfirmCommand extends BaseCommand
 
             return self::SUCCESS;
         }
-        $settings = $pool->pending()[$name] ?? null;
-        if ($settings === null) {
-            throw new \RuntimeException(sprintf('No credentials are stored for database "%s".', $name));
+        $wait = max(0, min(900, (int) $input->getOption('wait')));
+        // The stored credentials may be replaced while this command waits for the database. What
+        // is marked as usable must be exactly what was used to log in, so look again if they changed.
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+            $settings = $pool->pending()[$name] ?? null;
+            if ($settings === null) {
+                if ($pool->get($name) !== null) {
+                    break;
+                }
+                throw new \RuntimeException(sprintf('No credentials are stored for database "%s".', $name));
+            }
+            $context->database(EnvironmentName::SCRATCH)->waitUntilReachable($settings, $wait);
+            if ($pool->locked(static fn (): bool => $pool->confirm($name, $settings))) {
+                break;
+            }
+            if ($attempt === 3) {
+                throw new \RuntimeException(sprintf('The credentials stored for database "%s" keep changing. Try again.', $name));
+            }
         }
-        $context->database(EnvironmentName::SCRATCH)->waitUntilReachable($settings, max(0, min(900, (int) $input->getOption('wait'))));
-        $pool->locked(static fn () => $pool->confirm($name));
         $context->step(sprintf('Database %s is registered', $name));
 
         return self::SUCCESS;
