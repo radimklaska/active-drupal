@@ -177,10 +177,15 @@ final class Deployer
                 $database = $context->database($env);
                 $database->dump($data['database'], $layout->backupsDir($env) . '/prerollback-' . gmdate('Ymd-His') . '.sql.gz');
                 $this->rotate($layout->backupsDir($env), 'prerollback-', 2);
+                // Nobody may reach the site while its database is empty or half loaded. When the
+                // import fails the environment stays closed until someone has looked at it.
+                $context->maintenance()->enable($env, 'rollback in progress');
                 $releases->activate($env, $target);
                 $context->step('Restoring the database snapshot taken before the newer release');
                 $database->dropAllTables($data['database']);
                 $database->import($data['database'], $snapshot);
+                $this->assertDrupal($database, $data['database']);
+                $context->maintenance()->disable($env);
             } else {
                 $releases->activate($env, $target);
             }
@@ -342,9 +347,13 @@ final class Deployer
             }
             if ($snapshot !== null && is_file($snapshot)) {
                 $context->step('Restoring the database snapshot taken before the deploy');
+                $context->maintenance()->enable($env, 'rollback in progress');
                 $database->dropAllTables($db);
                 $database->import($db, $snapshot);
+                $this->assertDrupal($database, $db);
+                $context->maintenance()->disable($env);
             } elseif ($mode !== 'update') {
+                // The release that is live again had no usable database before this deploy either.
                 $database->dropAllTables($db);
             }
             $context->drush($config)->run($layout->releaseDir($env, $previous), $layout->envFile($env), $environment->url(), ['cache:rebuild']);
@@ -352,8 +361,24 @@ final class Deployer
             return true;
         } catch (\Throwable $e) {
             $context->output->writeln('<error>The rollback itself failed: ' . $this->firstLine($e->getMessage()) . '</error>');
+            if ($context->maintenance()->active($env)) {
+                $context->output->writeln(sprintf(
+                    '<error>"%1$s" stays closed to visitors (503). Check its database, then run "active-drupal maintenance %1$s --off".</error>',
+                    $env
+                ));
+            }
 
             return false;
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $db
+     */
+    private function assertDrupal(\ActiveDrupal\Drupal\Database $database, array $db): void
+    {
+        if (!$database->hasDrupal($db)) {
+            throw new \RuntimeException('The restored database does not hold a complete Drupal site.');
         }
     }
 

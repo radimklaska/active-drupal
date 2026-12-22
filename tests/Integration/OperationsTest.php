@@ -52,6 +52,19 @@ final class OperationsTest extends TestCase
         self::assertNotContains('deployed ' . $second, $sandbox->database->content($db)['log']);
         // What was there before the rollback is kept, just in case.
         self::assertCount(1, glob($sandbox->layout->backupsDir('dev') . '/prerollback-*') ?: []);
+        self::assertFileDoesNotExist($sandbox->layout->maintenanceFile('dev'));
+    }
+
+    public function testRollbackThatCannotRestoreTheDatabaseLeavesTheSiteClosed(): void
+    {
+        [$sandbox, [, $second]] = $this->deployedTwice();
+        // A snapshot that restores something that is not a Drupal site.
+        file_put_contents($sandbox->layout->backupsDir('dev') . '/predeploy-' . $second . '.sql.gz', (string) gzencode('{"tables":["junk"],"log":[]}'));
+
+        $code = $sandbox->run($sandbox->layout->releaseDir('dev', $second), ['command' => 'rollback', 'environment' => 'dev', '--with-db' => true]);
+
+        self::assertSame(1, $code);
+        self::assertFileExists($sandbox->layout->maintenanceFile('dev'));
     }
 
     public function testRollbackToANamedReleaseAndRefusalWhenThereIsNone(): void
@@ -187,6 +200,41 @@ final class OperationsTest extends TestCase
         self::assertSame(1, $sandbox->run($live, ['command' => 'drush', 'environment' => 'dev', 'arguments' => ['status']]));
     }
 
+    public function testProjectExcludePatternsKeepTheirLeadingDot(): void
+    {
+        $sandbox = new HostSandbox($this->tempDir());
+        $release = $sandbox->upload('dev', [], ['build' => ['exclude' => ['.env.local', './notes', '/private-keys', '..hidden-notes'], 'slim' => false]]);
+        $directory = $sandbox->layout->releaseDir('dev', $release);
+
+        // "..hidden-notes" is refused: patterns must not contain "..".
+        self::assertSame(1, $sandbox->run($directory, ['command' => 'release:plan', 'environment' => 'dev', '--commit' => '0123456']));
+
+        $release = $sandbox->upload('dev', [], ['build' => ['exclude' => ['.env.local', './notes', '/private-keys'], 'slim' => false]]);
+        self::assertSame(0, $sandbox->run($sandbox->layout->releaseDir('dev', $release), ['command' => 'release:plan', 'environment' => 'dev', '--commit' => '0123456']), $sandbox->lastOutput);
+        $excludes = json_decode($sandbox->lastOutput, true)['excludes'];
+        self::assertContains('./.env.local', $excludes);
+        self::assertContains('./notes', $excludes);
+        self::assertContains('./private-keys', $excludes);
+        self::assertNotContains('./env.local', $excludes);
+        self::assertNotContains('./web/core/tests', $excludes);
+    }
+
+    public function testMaintenanceCanBeSwitchedByHand(): void
+    {
+        [$sandbox, [, $second]] = $this->deployedTwice();
+        $live = $sandbox->layout->releaseDir('dev', $second);
+
+        self::assertSame(0, $sandbox->run($live, ['command' => 'maintenance', 'environment' => 'dev']));
+        self::assertStringContainsString('"dev" is open', $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->run($live, ['command' => 'maintenance', 'environment' => 'dev', '--on' => true]));
+        self::assertFileExists($sandbox->layout->maintenanceFile('dev'));
+        $sandbox->run($live, ['command' => 'status', '--json' => true]);
+        self::assertTrue(json_decode($sandbox->lastOutput, true)['environments'][0]['maintenance']);
+        self::assertSame(0, $sandbox->run($live, ['command' => 'maintenance', 'environment' => 'dev', '--off' => true]));
+        self::assertFileDoesNotExist($sandbox->layout->maintenanceFile('dev'));
+        self::assertSame(1, $sandbox->run($live, ['command' => 'maintenance', 'environment' => 'pr-9', '--on' => true]));
+    }
+
     public function testReleasePlanDescribesTheDeployment(): void
     {
         [$sandbox, [, $second]] = $this->deployedTwice();
@@ -207,6 +255,15 @@ final class OperationsTest extends TestCase
         self::assertSame('demo_scratch', $plan['scratch_database']['name']);
         self::assertTrue($plan['protect']);
         self::assertContains('./.git', $plan['excludes']);
+        self::assertSame(['enabled' => true, 'max' => 3, 'ttl_days' => 14], $plan['previews']);
+        self::assertSame('prod', $plan['production']);
+
+        // Without a commit the plan describes the environment only.
+        self::assertSame(0, $sandbox->run($live, ['command' => 'release:plan', 'environment' => 'pr-12']), $sandbox->lastOutput);
+        $plan = json_decode($sandbox->lastOutput, true);
+        self::assertNull($plan['release']);
+        self::assertNull($plan['paths']['release_dir']);
+        self::assertSame('demo_pr_12', $plan['database']['name']);
 
         self::assertSame(1, $sandbox->run($live, ['command' => 'release:plan', 'environment' => 'scratch', '--commit' => '0123456']));
         self::assertSame(1, $sandbox->run($live, ['command' => 'release:plan', 'environment' => 'Bad Name', '--commit' => '0123456']));

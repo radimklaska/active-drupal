@@ -109,6 +109,11 @@ final class Layout
         return $this->envDir($env) . '/state.json';
     }
 
+    public function maintenanceFile(string $env): string
+    {
+        return $this->envDir($env) . '/maintenance';
+    }
+
     public function lockFile(string $env): string
     {
         return $this->envDir($env) . '/deploy.lock';

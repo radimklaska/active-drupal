@@ -42,6 +42,7 @@ final class Application extends ConsoleApplication
             new Command\CronCommand(),
             new Command\DrushCommand(),
             new Command\SecretCommand(),
+            new Command\MaintenanceCommand(),
         ]);
     }
 

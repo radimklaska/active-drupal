@@ -32,7 +32,7 @@ final class ReleasePlanCommand extends BaseCommand
     {
         $this
             ->addArgument('environment', InputArgument::REQUIRED, 'Environment name, e.g. prod, dev or pr-12')
-            ->addOption('commit', null, InputOption::VALUE_REQUIRED, 'Git commit hash the release is built from')
+            ->addOption('commit', null, InputOption::VALUE_REQUIRED, 'Git commit hash the release is built from; without it only the environment is described')
             ->addOption('ref', null, InputOption::VALUE_REQUIRED, 'Git branch or tag name, for the record', '')
             ->addOption('release', null, InputOption::VALUE_REQUIRED, 'Release id; made from the current time and the commit when omitted')
             ->addOption('write', null, InputOption::VALUE_NONE, 'Also write .release.json into the project')
@@ -47,10 +47,14 @@ final class ReleasePlanCommand extends BaseCommand
         if (!$environment->hasRoute()) {
             throw new \RuntimeException(sprintf('"%s" is an internal environment and cannot be deployed to.', $environment->name));
         }
-        $commit = strtolower((string) $input->getOption('commit'));
-        $release = is_string($input->getOption('release')) && $input->getOption('release') !== ''
-            ? ReleaseId::assertValid((string) $input->getOption('release'))
-            : ReleaseId::create($commit);
+        // Without a commit the plan describes the environment only (used to destroy or operate one).
+        $commit = strtolower((string) ($input->getOption('commit') ?? ''));
+        $release = null;
+        if (is_string($input->getOption('release')) && $input->getOption('release') !== '') {
+            $release = ReleaseId::assertValid((string) $input->getOption('release'));
+        } elseif ($commit !== '') {
+            $release = ReleaseId::create($commit);
+        }
         $ref = substr((string) preg_replace('#[^A-Za-z0-9._/-]#', '', (string) $input->getOption('ref')), 0, 200);
 
         $root = $config->hostRoot . '/' . $config->project;
@@ -63,7 +67,12 @@ final class ReleasePlanCommand extends BaseCommand
         }
         $excludes = array_merge(self::ALWAYS_EXCLUDED, (bool) $config->get('build.slim', true) ? self::SLIM_EXCLUDED : []);
         foreach ($config->stringList('build.exclude') as $pattern) {
-            $excludes[] = './' . ltrim($pattern, './');
+            // Only a leading "./" or "/" is dropped: ".env.local" must stay ".env.local".
+            $pattern = (string) preg_replace('#^(?:\./|/)+#', '', trim($pattern));
+            if ($pattern === '' || str_contains($pattern, "\n") || str_contains($pattern, '..')) {
+                throw new \RuntimeException('"build.exclude" entries are paths or patterns inside the project, without "..".');
+            }
+            $excludes[] = './' . $pattern;
         }
         $needsScratch = (bool) $config->get('sanitize.enabled', true) && $config->productionEnvironment() !== null;
         $database = static fn (Environment $e): array => [
@@ -87,7 +96,7 @@ final class ReleasePlanCommand extends BaseCommand
             'paths' => [
                 'project_root' => $root,
                 'env_dir' => $envDir,
-                'release_dir' => $envDir . '/releases/' . $release,
+                'release_dir' => $release === null ? null : $envDir . '/releases/' . $release,
                 'wrapper' => $root . '/bin/active-drupal',
             ],
             'link_dest' => $linkDest,
@@ -95,8 +104,15 @@ final class ReleasePlanCommand extends BaseCommand
             'database' => ['provision' => $config->databaseProvision] + $database($environment),
             'scratch_database' => $needsScratch ? $database($config->environment(EnvironmentName::SCRATCH)) : null,
             'protect' => !$environment->isProduction() && (bool) $config->get('protect.enabled', true),
+            'domain' => $config->domain,
+            'production' => $config->productionEnvironment(),
+            'previews' => ['enabled' => $config->previewsEnabled, 'max' => $config->previewsMax, 'ttl_days' => $config->previewsTtlDays],
+            'backup' => ['enabled' => (bool) $config->get('backup.enabled', true), 'max_age_hours' => $config->int('backup.max_age_hours', 36, 1, 10000)],
         ];
         if ($input->getOption('write')) {
+            if ($release === null) {
+                throw new \RuntimeException('--write needs --commit or --release.');
+            }
             file_put_contents(
                 $context->projectDir . '/.release.json',
                 json_encode(['release' => $release, 'commit' => $commit, 'ref' => $ref, 'built' => gmdate('Y-m-d\TH:i:s\Z')], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n"

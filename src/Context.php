@@ -12,6 +12,7 @@ use ActiveDrupal\Drupal\Database;
 use ActiveDrupal\Drupal\Drush;
 use ActiveDrupal\Host\EnvFile;
 use ActiveDrupal\Host\Layout;
+use ActiveDrupal\Host\Maintenance;
 use ActiveDrupal\Host\Releases;
 use ActiveDrupal\Host\Shell;
 use ActiveDrupal\Host\State;
@@ -97,6 +98,11 @@ class Context
     public function smokeTest(): SmokeTest
     {
         return new SmokeTest();
+    }
+
+    public function maintenance(): Maintenance
+    {
+        return new Maintenance($this->layout());
     }
 
     public function state(string $env): State

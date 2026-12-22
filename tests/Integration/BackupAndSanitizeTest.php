@@ -75,6 +75,26 @@ final class BackupAndSanitizeTest extends TestCase
         self::assertCount(1, glob($layout->backupsDir('prod') . '/prerestore-*') ?: []);
         // The release still reaches its files.
         self::assertSame('original logo', file_get_contents($live . '/web/sites/default/files/logo.txt'));
+        self::assertFileDoesNotExist($layout->maintenanceFile('prod'));
+    }
+
+    public function testRestoreThatFailsPutsThePreviousDatabaseBack(): void
+    {
+        $this->requireRestic();
+        [$sandbox, $live] = $this->production();
+        $layout = $sandbox->layout;
+        $db = EnvFile::read($layout->envFile('prod'))['database'];
+        // A backup of something that is not a Drupal site.
+        $sandbox->database->put($db, ['tables' => ['junk'], 'log' => ['not a site']]);
+        self::assertSame(0, $sandbox->run($live, ['command' => 'backup', 'environment' => 'prod']), $sandbox->lastOutput);
+        $good = ['tables' => ['config', 'key_value', 'users_field_data'], 'log' => ['the site as it is now']];
+        $sandbox->database->put($db, $good);
+
+        self::assertSame(1, $sandbox->run($live, ['command' => 'restore', 'environment' => 'prod', '--no-files' => true, '--yes' => true]));
+
+        self::assertStringContainsString('did not restore a complete Drupal database', $sandbox->lastOutput);
+        self::assertSame($good, $sandbox->database->content($db));
+        self::assertFileDoesNotExist($layout->maintenanceFile('prod'));
     }
 
     public function testRestoreOfANamedBackupAndRetention(): void
@@ -175,6 +195,7 @@ final class BackupAndSanitizeTest extends TestCase
         self::assertContains('sanitized', $log);
         self::assertSame('deployed ' . $dev, end($log));
         self::assertSame('photo', file_get_contents($layout->publicFilesDir('dev') . '/photo.txt'));
+        self::assertFileDoesNotExist($layout->maintenanceFile('dev'));
         self::assertFileDoesNotExist($layout->publicFilesDir('dev') . '/css/aggregated.css');
     }
 

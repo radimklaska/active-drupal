@@ -191,19 +191,48 @@ final class BackupManager
         $lock = Lock::acquire($layout->lockFile($env), 900, 'restore');
         try {
             $database = $context->database($env);
+            $maintenance = $context->maintenance();
             $context->step(sprintf('Restoring backup %s into "%s"', $backup['id'], $env));
+            $safety = null;
             if ($database->tables($data['database']) !== []) {
                 $safety = $layout->backupsDir($env) . '/prerestore-' . gmdate('Ymd-His') . '.sql.gz';
                 $database->dump($data['database'], $safety);
                 $context->info('The current database was saved to ' . basename($safety) . ' first.');
                 $this->rotate($layout->backupsDir($env), 'prerestore-', 2);
             }
-            $database->dropAllTables($data['database']);
-            $database->importStream(
-                $data['database'],
-                [$layout->resticBinary(), 'dump', '--no-cache', '--quiet', $backup['snapshots']['db'], '/db.sql'],
-                $this->resticEnvironment($repository)
-            );
+            // Nobody may reach the site while its database is empty or half loaded.
+            $maintenance->enable($env, 'restore in progress');
+            try {
+                $database->dropAllTables($data['database']);
+                $database->importStream(
+                    $data['database'],
+                    [$layout->resticBinary(), 'dump', '--no-cache', '--quiet', $backup['snapshots']['db'], '/db.sql'],
+                    $this->resticEnvironment($repository)
+                );
+                if (!$database->hasDrupal($data['database'])) {
+                    throw new \RuntimeException('The backup did not restore a complete Drupal database.');
+                }
+            } catch (\Throwable $e) {
+                // Put back what was there. When that works the site can be served again.
+                if ($safety !== null) {
+                    try {
+                        $database->dropAllTables($data['database']);
+                        $database->import($data['database'], $safety);
+                        $maintenance->disable($env);
+                        $context->warn('The restore failed; the database from before the restore is back in place.');
+                    } catch (\Throwable) {
+                        // Reported below: the environment stays closed.
+                    }
+                }
+                if ($maintenance->active($env)) {
+                    $context->output->writeln(sprintf(
+                        '<error>"%1$s" stays closed to visitors (503). Check its database, then run "active-drupal maintenance %1$s --off".</error>',
+                        $env
+                    ));
+                }
+
+                throw $e;
+            }
 
             if ($withFiles && isset($backup['snapshots']['files'])) {
                 $context->step('Restoring the uploaded files');
@@ -227,6 +256,7 @@ final class BackupManager
             if ($current !== null) {
                 $context->drush($config)->mustRun($layout->releaseDir($env, $current), $layout->envFile($env), $environment->url(), ['cache:rebuild']);
             }
+            $maintenance->disable($env);
             $context->state($env)->set('last_restore', ['id' => $backup['id'], 'at' => State::now()])->save();
             $context->step(sprintf('Backup %s is restored', $backup['id']));
 

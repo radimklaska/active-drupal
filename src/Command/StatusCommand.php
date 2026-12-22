@@ -35,7 +35,7 @@ final class StatusCommand extends BaseCommand
             $table->addRow([
                 $row['name'], $row['type'], $row['url'] ?? '-', $row['release'] ?? '-',
                 $row['deployed_at'] === null ? '-' : substr(str_replace('T', ' ', $row['deployed_at']), 0, 16),
-                $row['result'] ?? '-',
+                ($row['result'] ?? '-') . ($row['maintenance'] ? ' (closed: maintenance)' : ''),
                 $row['last_backup_at'] === null ? '-' : substr(str_replace('T', ' ', $row['last_backup_at']), 0, 16),
                 self::megabytes($row['size_kb']),
             ]);
@@ -71,6 +71,7 @@ final class StatusCommand extends BaseCommand
                 'type' => (string) ($data['type'] ?? 'unknown'),
                 'url' => $data['url'] ?? null,
                 'protected' => isset($data['protect']),
+                'maintenance' => $context->maintenance()->active($name),
                 'release' => $context->releases()->current($name),
                 'releases' => count($context->releases()->all($name)),
                 'deployed_at' => is_array($last) ? ($last['at'] ?? null) : null,

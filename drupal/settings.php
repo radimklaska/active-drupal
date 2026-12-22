@@ -76,6 +76,26 @@
     }
   }
 
+  if ($web) {
+    // While the database is being replaced (restore, rollback, sync) nobody gets in.
+    if (is_file($directory . '/maintenance')) {
+      header('Retry-After: 120');
+      header('Cache-Control: no-store');
+      http_response_code(503);
+      echo 'The site is being updated. Please try again in a few minutes.';
+      exit;
+    }
+    // Sites are installed from the command line by the deploy tool. The web installer
+    // would hand an empty database to whoever finds it first.
+    $script = strtolower(str_replace('\\', '/', (string) ($_SERVER['SCRIPT_FILENAME'] ?? '') . '|' . (string) ($_SERVER['SCRIPT_NAME'] ?? '')));
+    if (str_contains($script, '/core/install.php') || (defined('MAINTENANCE_MODE') && MAINTENANCE_MODE === 'install')) {
+      header('Cache-Control: no-store');
+      http_response_code(403);
+      echo 'The installer is disabled on this site.';
+      exit;
+    }
+  }
+
   $databases['default']['default'] = [
     'driver' => 'mysql',
     'namespace' => 'Drupal\\mysql\\Driver\\Database\\mysql',

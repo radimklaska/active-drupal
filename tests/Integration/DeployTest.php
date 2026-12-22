@@ -137,6 +137,8 @@ final class DeployTest extends TestCase
         self::assertSame($first, basename((string) readlink($sandbox->layout->currentLink('dev'))));
         // "drush deploy" of the broken release had changed the database; the snapshot undid that.
         self::assertSame($before, $sandbox->database->content($db));
+        // The site was closed only while its database was replaced.
+        self::assertFileDoesNotExist($sandbox->layout->maintenanceFile('dev'));
     }
 
     public function testFailingFirstInstallNeverGoesLive(): void
