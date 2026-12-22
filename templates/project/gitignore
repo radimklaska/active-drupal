@@ -1,0 +1,25 @@
+# Installed by Composer.
+/vendor/
+/web/core/
+/web/modules/contrib/
+/web/themes/contrib/
+/web/profiles/contrib/
+/web/libraries/
+/drush/Commands/contrib/
+
+# Uploaded and generated files.
+/web/sites/*/files/
+/web/sites/*/private/
+/web/sites/simpletest/
+
+# Settings of one machine. They may hold credentials.
+/web/sites/*/settings.local.php
+/web/sites/*/settings.ddev.php
+/web/sites/*/services.local.yml
+/.ddev/active-drupal.local.env
+/.env
+/.env.*
+
+# Database dumps.
+*.sql
+*.sql.gz

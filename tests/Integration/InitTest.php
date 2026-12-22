@@ -32,9 +32,11 @@ final class InitTest extends TestCase
         $application = new Application();
         $application->setAutoExit(false);
         $output = new BufferedOutput();
-        self::assertSame(0, $application->run(new ArrayInput(['command' => 'init'] + $options), $output), $output->fetch());
+        $code = $application->run(new ArrayInput(['command' => 'init'] + $options), $output);
+        $text = $output->fetch();
+        self::assertSame(0, $code, $text);
 
-        return $output->fetch();
+        return $text;
     }
 
     public function testAddsTheFilesToAProject(): void
@@ -43,7 +45,7 @@ final class InitTest extends TestCase
         mkdir($project . '/web/sites/default', 0755, true);
         file_put_contents($project . '/web/sites/default/settings.php', "<?php\n\$settings['existing'] = TRUE;\n");
 
-        $this->init($project, ['--project' => 'My Site', '--domain' => 'Example.org']);
+        $output = $this->init($project, ['--project' => 'My Site', '--domain' => 'Example.org']);
 
         $config = ProjectConfig::load($project . '/active-drupal.yml');
         self::assertSame('my-site', $config->project);
@@ -53,6 +55,9 @@ final class InitTest extends TestCase
             self::assertFileExists($project . '/.github/workflows/' . $workflow . '.yml');
         }
         self::assertTrue(is_executable($project . '/.ddev/commands/host/pull-sanitized'));
+        self::assertFileDoesNotExist($project . '/gitignore');
+        self::assertStringContainsString("/vendor/\n", (string) file_get_contents($project . '/.gitignore'));
+        self::assertStringContainsString('names no configuration directory', $output);
         self::assertStringContainsString('active-drupal/my-site', (string) file_get_contents($project . '/.ddev/commands/host/pull-sanitized'));
         $settings = (string) file_get_contents($project . '/web/sites/default/settings.php');
         self::assertStringContainsString("\$settings['existing'] = TRUE;", $settings);
@@ -66,6 +71,27 @@ final class InitTest extends TestCase
         $this->init($project, ['--project' => 'other', '--domain' => 'other.example']);
         self::assertStringContainsString('# edited', (string) file_get_contents($project . '/active-drupal.yml'));
         self::assertSame(1, substr_count((string) file_get_contents($project . '/web/sites/default/settings.php'), 'active-drupal/drupal/settings.php'));
+    }
+
+    public function testExistingIgnoreFileGetsOnlyTheMissingLines(): void
+    {
+        $project = $this->tempDir() . '/site';
+        mkdir($project . '/web/sites/default', 0755, true);
+        file_put_contents($project . '/.gitignore', "/vendor/\nweb/core/\n/notes.txt\n");
+        file_put_contents($project . '/web/sites/default/settings.php', "<?php\n\$settings['config_sync_directory'] = '../config/sync';\n");
+
+        $output = $this->init($project, ['--project' => 'site', '--domain' => 'example.org']);
+
+        $ignore = (string) file_get_contents($project . '/.gitignore');
+        self::assertStringStartsWith("/vendor/\nweb/core/\n/notes.txt\n", $ignore);
+        self::assertSame(1, substr_count($ignore, '/vendor/'));
+        self::assertSame(1, substr_count($ignore, 'web/core/'));
+        self::assertStringContainsString('/web/sites/*/settings.local.php', $ignore);
+        self::assertStringNotContainsString('names no configuration directory', $output);
+
+        // Nothing is added twice.
+        $this->init($project, ['--project' => 'site', '--domain' => 'example.org']);
+        self::assertSame($ignore, (string) file_get_contents($project . '/.gitignore'));
     }
 
     public function testNoTemplateKeepsAPlaceholder(): void

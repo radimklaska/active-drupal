@@ -274,6 +274,10 @@ final class Deployer
             ['--account-name=' . (string) $config->get('deploy.install.account', 'admin'), '--account-pass=' . $password, '--yes']
         ));
         $this->scrambleAdministratorPassword($config, $environment, $releaseDir, $envFile);
+        // The installer imports the exported configuration as it is. What this environment adds to
+        // or leaves out of it (Configuration Split) is applied the same way as on every later deploy.
+        $context->step('Applying the configuration of this environment (drush deploy)');
+        $drush->mustRun($releaseDir, $envFile, $environment->url(), ['deploy', '--yes']);
         foreach ($config->stringList('deploy.install.post') as $step) {
             $words = str_getcsv(trim($step), ' ', '"', '\\');
             if (($words[0] ?? '') !== 'drush' || count($words) < 2) {
