@@ -8,6 +8,7 @@ use ActiveDrupal\Config\EnvironmentName;
 use ActiveDrupal\Host\DatabasePool;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 #[AsCommand(name: 'database:register', description: 'Store the credentials of a database the project may use (JSON on standard input)')]
@@ -15,6 +16,7 @@ final class DatabaseRegisterCommand extends BaseCommand
 {
     protected function configure(): void
     {
+        $this->addOption('pending', null, InputOption::VALUE_NONE, 'Only write the credentials down; "database:confirm" makes them usable once the database exists');
         $this->setHelp(<<<'HELP'
             Reads {"name": "...", "user": "...", "password": "..."} from standard input; "host" and "port"
             default to the project configuration. The name decides what the database is for:
@@ -23,8 +25,9 @@ final class DatabaseRegisterCommand extends BaseCommand
               <prefix>_preview_<number>  one of the databases shared by preview environments
               <prefix>_scratch           the scratch database used to sanitize copies of production
 
-            The deploy workflow calls this right after it has created a database. Use it by hand for
-            a database made in the hosting panel.
+            The deploy workflow stores the credentials with --pending before it asks the provider for
+            the database, and confirms them after. Use the command without the option for a database
+            made in the hosting panel.
             HELP);
     }
 
@@ -48,6 +51,7 @@ final class DatabaseRegisterCommand extends BaseCommand
         } else {
             throw new \RuntimeException(sprintf('"%s" matches no environment, preview slot or the scratch database of this project.', $name));
         }
+        $pending = (bool) $input->getOption('pending');
         $pool = $context->databasePool();
         $pool->locked(static fn () => $pool->put([
             'host' => (string) ($settings['host'] ?? $config->databaseHost),
@@ -55,8 +59,8 @@ final class DatabaseRegisterCommand extends BaseCommand
             'name' => $name,
             'user' => (string) ($settings['user'] ?? $name),
             'password' => (string) ($settings['password'] ?? ''),
-        ], $kind));
-        $context->step(sprintf('Database %s is registered', $name));
+        ], $kind, $pending));
+        $context->step(sprintf($pending ? 'Credentials for database %s are stored' : 'Database %s is registered', $name));
 
         return self::SUCCESS;
     }

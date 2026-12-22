@@ -44,6 +44,7 @@ final class Application extends ConsoleApplication
             new Command\SecretCommand(),
             new Command\MaintenanceCommand(),
             new Command\DatabaseRegisterCommand(),
+            new Command\DatabaseConfirmCommand(),
             new Command\DatabaseListCommand(),
         ]);
     }

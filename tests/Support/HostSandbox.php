@@ -94,7 +94,11 @@ final class HostSandbox
         $registered = [];
         foreach ([$answer['database'] ?? null, $answer['scratch_database'] ?? null] as $name) {
             if (is_string($name) && ($answer['allowed'] ?? false)) {
-                $this->run($projectDir, ['command' => 'database:register'], (string) json_encode(['name' => $name, 'user' => $name, 'password' => 'pw-' . $name]));
+                // Credentials first, the database second, confirmation last.
+                if (!in_array($name, $answer['pending'] ?? [], true)) {
+                    $this->run($projectDir, ['command' => 'database:register', '--pending' => true], (string) json_encode(['name' => $name, 'user' => $name, 'password' => 'pw-' . $name]));
+                }
+                $this->run($projectDir, ['command' => 'database:confirm', 'name' => $name]);
                 $registered[] = $name;
             }
         }

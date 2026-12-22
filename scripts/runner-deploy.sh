@@ -96,29 +96,58 @@ else
   log "Environment \"$PLAN_ENV\" is new."
 fi
 
+# Runs a toolkit command on the host, three times at most. Standard input is given to each try.
+remote_retry() {
+  local input attempt
+  input="$(cat)"
+  for attempt in 1 2 3; do
+    if printf '%s' "$input" | remote "${cli[@]}" "$@"; then
+      return 0
+    fi
+    warn "The host did not take the command (attempt $attempt)."
+    sleep 10
+  done
+  return 1
+}
+
 while IFS= read -r database; do
   [ -n "$database" ] || continue
   assert_match "$database" "^${PLAN_DB_PREFIX}_[a-z0-9_]{1,40}\$" "database name from the host"
   if [ "$PLAN_PROVISION" != active24 ]; then
     die "Database $database is needed. Create it at your provider, then register it on the host: active-drupal database:register (see the documentation)."
   fi
-  step "Creating database $database"
   require_env ACTIVE24_API_KEY ACTIVE24_API_SECRET
-  # The credentials go from the provider script straight to the host and are never shown.
-  if ! credentials="$(ACTIVE24_DOMAIN="$PLAN_DOMAIN" ACTIVE24_DB_TYPE="$PLAN_DB_TYPE" "$HERE/active24-db.sh" create "$database" "active-drupal: $PLAN_PROJECT")"; then
-    die "Database $database could not be created. If it exists at the provider already, set a new password for it in the hosting panel and register it on the host with \"active-drupal database:register\"."
+  waiting="$(printf '%s' "$preflight" | jq -r --arg name "$database" '(.pending // []) | index($name) != null')"
+  status=0
+  ACTIVE24_DOMAIN="$PLAN_DOMAIN" "$HERE/active24-db.sh" exists "$database" || status=$?
+  case "$status" in
+    3)
+      # The provider sets a password only at creation and never tells it again. So the host
+      # gets the credentials first; a run that stops after this point loses nothing.
+      step "Creating database $database"
+      credentials="$("$HERE/active24-db.sh" credentials "$database")"
+      if ! printf '%s' "$credentials" | remote_retry database:register --pending; then
+        die "The credentials for $database could not be stored on the host. Nothing was created."
+      fi
+      if ! printf '%s' "$credentials" | ACTIVE24_DOMAIN="$PLAN_DOMAIN" ACTIVE24_DB_TYPE="$PLAN_DB_TYPE" "$HERE/active24-db.sh" create "$database" "active-drupal: $PLAN_PROJECT"; then
+        die "Database $database could not be created."
+      fi
+      unset credentials
+      ;;
+    0)
+      if [ "$waiting" != true ]; then
+        die "Database $database exists at the provider, but the host has no credentials for it. Register it on the host with \"active-drupal database:register\" (see the documentation); if its password is not known, the database cannot be used."
+      fi
+      log "Database $database was created by an earlier run that did not finish."
+      ;;
+    *)
+      die "Could not ask the provider about database $database."
+      ;;
+  esac
+  # The host logs in to the database before it trusts the credentials.
+  if ! remote_retry database:confirm "$database" </dev/null; then
+    die "The host cannot log in to database $database with the stored credentials."
   fi
-  registered=0
-  for attempt in 1 2 3; do
-    if printf '%s' "$credentials" | remote "${cli[@]}" database:register; then
-      registered=1
-      break
-    fi
-    warn "Could not store the credentials on the host (attempt $attempt)."
-    sleep 10
-  done
-  unset credentials
-  [ "$registered" = 1 ] || die "Database $database was created, but its credentials could not be stored on the host. Set a new password for it in the hosting panel and register it with \"active-drupal database:register\"."
 done < <(printf '%s' "$preflight" | jq -r '.database // empty, .scratch_database // empty')
 
 settings='{}'

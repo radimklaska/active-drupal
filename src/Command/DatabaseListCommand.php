@@ -21,6 +21,9 @@ final class DatabaseListCommand extends BaseCommand
         foreach ($pool->all() as $name => $settings) {
             $table->addRow([$name, $settings['kind'] ?? '', $settings['host'] ?? '', $usage[$name] ?? '(free)']);
         }
+        foreach ($pool->pending() as $name => $settings) {
+            $table->addRow([$name, $settings['kind'] ?? '', $settings['host'] ?? '', '(not confirmed: credentials stored, database not seen yet)']);
+        }
         $table->render();
 
         return self::SUCCESS;

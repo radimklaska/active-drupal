@@ -367,6 +367,43 @@ final class DeployTest extends TestCase
         self::assertDirectoryDoesNotExist($sandbox->layout->envDir('pr-2'));
     }
 
+    public function testCredentialsWrittenDownAheadAreNotUsedUntilConfirmed(): void
+    {
+        $sandbox = $this->sandbox(['sanitize' => ['enabled' => false]]);
+        $release = $sandbox->upload('dev');
+        $directory = $sandbox->layout->releaseDir('dev', $release);
+        $credentials = (string) json_encode(['name' => 'demo_dev', 'user' => 'u1', 'password' => 'first-password']);
+
+        // The workflow stores the credentials, then stops before the database is known to exist.
+        self::assertSame(0, $sandbox->run($directory, ['command' => 'database:register', '--pending' => true], $credentials), $sandbox->lastOutput);
+        self::assertSame(1, $sandbox->deploy('dev', $release, null, false), 'Nothing is deployed onto credentials that were never confirmed.');
+        self::assertFileDoesNotExist($sandbox->layout->envFile('dev'));
+        $sandbox->run($directory, ['command' => 'env:preflight', 'environment' => 'dev']);
+        $answer = json_decode($sandbox->lastOutput, true);
+        self::assertSame('demo_dev', $answer['database']);
+        self::assertSame(['demo_dev'], $answer['pending']);
+        self::assertSame(0, $sandbox->run($directory, ['command' => 'database:list']));
+        self::assertStringContainsString('not confirmed', $sandbox->lastOutput);
+        self::assertStringNotContainsString('first-password', $sandbox->lastOutput);
+
+        // A later attempt may write other credentials down, as long as none were confirmed.
+        $second = (string) json_encode(['name' => 'demo_dev', 'user' => 'u2', 'password' => 'second-password']);
+        self::assertSame(0, $sandbox->run($directory, ['command' => 'database:register', '--pending' => true], $second), $sandbox->lastOutput);
+
+        self::assertSame(0, $sandbox->run($directory, ['command' => 'database:confirm', 'name' => 'demo_dev']), $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->run($directory, ['command' => 'database:confirm', 'name' => 'demo_dev']), 'Confirming twice is harmless.');
+        self::assertSame(1, $sandbox->run($directory, ['command' => 'database:confirm', 'name' => 'demo_prod']), 'Nothing to confirm.');
+
+        // Confirmed credentials are never replaced by ones that are only written down.
+        self::assertSame(1, $sandbox->run($directory, ['command' => 'database:register', '--pending' => true], $credentials));
+        self::assertSame(0, $sandbox->deploy('dev', $release, null, false), $sandbox->lastOutput);
+        $database = EnvFile::read($sandbox->layout->envFile('dev'))['database'];
+        self::assertSame('u2', $database['user']);
+        self::assertSame('second-password', $database['password']);
+        $sandbox->run($directory, ['command' => 'env:preflight', 'environment' => 'dev']);
+        self::assertSame([], json_decode($sandbox->lastOutput, true)['pending']);
+    }
+
     public function testDatabaseNamesOutsideTheProjectAreNotRegistered(): void
     {
         $sandbox = $this->sandbox(['previews' => ['max' => 2]]);

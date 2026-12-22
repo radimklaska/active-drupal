@@ -159,10 +159,10 @@ final class OperationsTest extends TestCase
         $live = $sandbox->layout->releaseDir('dev', $second);
 
         $sandbox->run($live, ['command' => 'env:preflight', 'environment' => 'dev']);
-        self::assertSame(['exists' => true, 'allowed' => true, 'reason' => '', 'database' => null, 'scratch_database' => null], json_decode($sandbox->lastOutput, true));
+        self::assertSame(['exists' => true, 'allowed' => true, 'reason' => '', 'database' => null, 'scratch_database' => null, 'pending' => []], json_decode($sandbox->lastOutput, true));
 
         $sandbox->run($live, ['command' => 'env:preflight', 'environment' => 'prod']);
-        self::assertSame(['exists' => false, 'allowed' => true, 'reason' => '', 'database' => 'demo_prod', 'scratch_database' => null], json_decode($sandbox->lastOutput, true));
+        self::assertSame(['exists' => false, 'allowed' => true, 'reason' => '', 'database' => 'demo_prod', 'scratch_database' => null, 'pending' => []], json_decode($sandbox->lastOutput, true));
 
         $sandbox->run($live, ['command' => 'env:preflight', 'environment' => 'pr-1']);
         self::assertSame('demo_preview_1', json_decode($sandbox->lastOutput, true)['database']);

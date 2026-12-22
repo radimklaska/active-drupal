@@ -4,22 +4,30 @@
 #
 #   active24-db.sh list
 #   active24-db.sh exists NAME            exit code 0 when it exists, 3 when not
-#   active24-db.sh create NAME [NOTE]     prints {"name","user","password"} as JSON
+#   active24-db.sh credentials NAME       prints new {"name","user","password"} as JSON; asks the provider nothing
+#   active24-db.sh create NAME [NOTE]     creates the database with the credentials given as that JSON on standard input
 #   active24-db.sh delete NAME
 #
-# Note: the provider keeps the name of a deleted database reserved. A database
-# with the same name cannot be created again, so delete only what is no longer
-# needed under that name.
+# What to know about this provider:
+#   - A password can be set only when the database is created. The API accepts
+#     a later change and answers "success", but the old password stays. So the
+#     credentials are generated first ("credentials"), stored where they are
+#     needed, and only then used to create the database ("create").
+#   - The name of a deleted database stays reserved: a database with the same
+#     name cannot be created again. Delete only what is no longer needed under
+#     that name.
+#   - The name of a database user may be 15 characters long.
+#   - Failed changes are answered with HTTP 200 and an error in the body.
+#   - A new database accepts logins some twenty seconds after it was created.
 #
 # Environment:
-#   ACTIVE24_API_KEY, ACTIVE24_API_SECRET   API access of the account (required)
+#   ACTIVE24_API_KEY, ACTIVE24_API_SECRET   API access of the account (not needed for "credentials")
 #   ACTIVE24_DOMAIN                          domain the hosting serves (required for "create")
 #   ACTIVE24_HOSTING_ID                      which hosting; found automatically when the account has one
 #   ACTIVE24_DB_TYPE                         default mariadb114
 #   ACTIVE24_API_BASE                        default https://rest.active24.cz
 #
-# The password of a new database is generated here and printed once, as part
-# of the JSON on standard output. Send that output straight to where it is
+# "credentials" prints a password. Send its output straight to where it is
 # needed; do not log it.
 
 set -euo pipefail
@@ -105,8 +113,15 @@ find_database() {
   [ "$API_STATUS" = 200 ] || api_fail "Listing databases"
   list="$(items)" || exit 1
   DATABASE_ID="$(printf '%s' "$list" | jq -r --arg name "$1" '[.[] | select(.dbName == $name and (.deleted | not))][0].id // empty')"
-  DATABASE_USER="$(printf '%s' "$list" | jq -r --arg name "$1" '[.[] | select(.dbName == $name and (.deleted | not))][0].dbUser // empty')"
   [ -z "$DATABASE_ID" ] || assert_match "$DATABASE_ID" '^[0-9]+$' "database id"
+}
+
+# 40 random characters from a 62-letter alphabet. The database server is reachable from the internet.
+new_password() {
+  local password
+  password="$(python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(40)))')"
+  [ "${#password}" = 40 ] || die "Could not generate a password."
+  printf '%s' "$password"
 }
 
 # The provider allows 15 characters for the name of a database user, fewer than a readable
@@ -119,13 +134,20 @@ user_for() {
 command="${1:-}"
 name="${2:-}"
 need curl jq python3
-require_env ACTIVE24_API_KEY ACTIVE24_API_SECRET
-assert_match "$ACTIVE24_API_KEY" '^[A-Za-z0-9_-]+$' "ACTIVE24_API_KEY"
 case "$command" in
   list) ;;
-  exists | create | delete) assert_match "$name" '^[A-Za-z0-9_]{1,64}$' "database name" ;;
+  exists | credentials | create | delete) assert_match "$name" '^[A-Za-z0-9_]{1,64}$' "database name" ;;
   *) die "Usage: active24-db.sh list | exists NAME | create NAME [NOTE] | delete NAME" ;;
 esac
+if [ "$command" = credentials ]; then
+  user="$(user_for "$name")"
+  assert_match "$user" '^ad[0-9a-f]{13}$' "database user name"
+  DB_NAME="$name" DB_USER="$user" DB_PASSWORD="$(new_password)" jq -cn '{name: env.DB_NAME, user: env.DB_USER, password: env.DB_PASSWORD}'
+  exit 0
+fi
+
+require_env ACTIVE24_API_KEY ACTIVE24_API_SECRET
+assert_match "$ACTIVE24_API_KEY" '^[A-Za-z0-9_-]+$' "ACTIVE24_API_KEY"
 resolve_hosting
 
 case "$command" in
@@ -144,26 +166,27 @@ case "$command" in
   create)
     require_env ACTIVE24_DOMAIN
     assert_match "$ACTIVE24_DOMAIN" '^[a-z0-9.-]+$' "ACTIVE24_DOMAIN"
+    # The credentials come from "credentials", after they were stored where the site will read them.
+    credentials="$(cat)"
+    printf '%s' "$credentials" | jq -e --arg name "$name" \
+      'type == "object" and .name == $name and (.user | type) == "string" and (.password | type) == "string" and (.password | length) >= 20' >/dev/null 2>&1 \
+      || die "Give the credentials of $name as JSON on standard input: the output of \"active24-db.sh credentials $name\"."
+    user="$(printf '%s' "$credentials" | jq -r '.user')"
+    assert_match "$user" '^[A-Za-z0-9_]{1,15}$' "database user name"
     find_database "$name"
     [ -z "$DATABASE_ID" ] || die "Database $name already exists."
     ensure_work_dir
-    # 40 random characters from a 62-letter alphabet. The database server is reachable from the internet.
-    password="$(python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(40)))')"
-    [ "${#password}" = 40 ] || die "Could not generate a password."
-    user="$(user_for "$name")"
-    assert_match "$user" '^ad[0-9a-f]{13}$' "database user name"
-    DB_NAME="$name" DB_USER="$user" DB_PASSWORD="$password" DB_NOTE="${3:-Managed by active-drupal}" DB_TYPE="${ACTIVE24_DB_TYPE:-mariadb114}" \
-      jq -n '{domain: env.ACTIVE24_DOMAIN, dbName: env.DB_NAME, dbUser: env.DB_USER, dbPassword: env.DB_PASSWORD,
-              dbType: env.DB_TYPE, defaultCollation: "utf8mb4_general_ci", note: env.DB_NOTE}' > "$WORK_DIR/body.json"
+    printf '%s' "$credentials" | DB_NOTE="${3:-Managed by active-drupal}" DB_TYPE="${ACTIVE24_DB_TYPE:-mariadb114}" \
+      jq '{domain: env.ACTIVE24_DOMAIN, dbName: .name, dbUser: .user, dbPassword: .password,
+           dbType: env.DB_TYPE, defaultCollation: "utf8mb4_general_ci", note: env.DB_NOTE}' > "$WORK_DIR/body.json"
+    unset credentials
     api POST "/v1/user/self/hosting/$HOSTING_ID/db" "$WORK_DIR/body.json"
     rm -f "$WORK_DIR/body.json"
     api_succeeded || api_fail "Creating database $name"
     # Believe the list, not the answer: the database must be there now.
     find_database "$name"
     [ -n "$DATABASE_ID" ] || die "The provider accepted the request, but database $name does not exist."
-    # The user name is taken from the provider's record, in case it changed what was asked for.
-    assert_match "$DATABASE_USER" '^[A-Za-z0-9_]{1,64}$' "database user name from the provider"
-    DB_NAME="$name" DB_USER="$DATABASE_USER" DB_PASSWORD="$password" jq -cn '{name: env.DB_NAME, user: env.DB_USER, password: env.DB_PASSWORD}'
+    log "Database $name created." >&2
     ;;
 
   delete)

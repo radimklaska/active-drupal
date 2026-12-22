@@ -56,17 +56,32 @@ final class DatabasePool
     }
 
     /**
+     * The databases that are ready to be used.
+     *
      * @return array<string, array<string, mixed>> settings by database name
      */
     public function all(): array
     {
-        $file = $this->layout->databasePoolFile();
-
-        return is_file($file) ? EnvFile::read($file) : [];
+        return array_filter($this->read(), static fn (array $entry): bool => empty($entry['pending']));
     }
 
     /**
-     * @return array<string, mixed>|null
+     * Credentials stored ahead of a database that is not known to exist yet.
+     *
+     * The credentials of a new database are written down here before the provider is asked to
+     * create it. A run that stops halfway then loses nothing: the next one finds the database at
+     * the provider, the password here, and confirms the two. Providers do not hand a password out
+     * again, and some cannot change one, so a password that is lost makes a database useless.
+     *
+     * @return array<string, array<string, mixed>> settings by database name
+     */
+    public function pending(): array
+    {
+        return array_filter($this->read(), static fn (array $entry): bool => !empty($entry['pending']));
+    }
+
+    /**
+     * @return array<string, mixed>|null a database that is ready to be used
      */
     public function get(string $name): ?array
     {
@@ -74,18 +89,59 @@ final class DatabasePool
     }
 
     /**
+     * Marks pending credentials as belonging to a database that exists. Call it inside locked().
+     */
+    public function confirm(string $name): void
+    {
+        $all = $this->read();
+        if (!isset($all[$name])) {
+            throw new \RuntimeException(sprintf('No credentials are stored for database "%s".', $name));
+        }
+        unset($all[$name]['pending']);
+        $this->write($all);
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    private function read(): array
+    {
+        $file = $this->layout->databasePoolFile();
+
+        return is_file($file) ? array_filter(EnvFile::read($file), 'is_array') : [];
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $all
+     */
+    private function write(array $all): void
+    {
+        ksort($all);
+        $file = $this->layout->databasePoolFile();
+        if (!is_dir(dirname($file))) {
+            mkdir(dirname($file), 0700, true);
+        }
+        EnvFile::write($file, $all);
+    }
+
+    /**
      * Stores, or replaces, the settings of one database. Call it inside locked().
+     *
+     * With $pending the credentials are only written down: see pending().
      *
      * @param array<string, mixed> $settings keys: host, port, name, user, password
      */
-    public function put(array $settings, string $kind): void
+    public function put(array $settings, string $kind, bool $pending = false): void
     {
         Database::assertComplete($settings);
         if (!in_array($kind, [self::KIND_ENVIRONMENT, self::KIND_PREVIEW, self::KIND_SCRATCH], true)) {
             throw new \InvalidArgumentException('Unknown kind of database.');
         }
-        $all = $this->all();
+        $all = $this->read();
         $name = (string) $settings['name'];
+        if ($pending && isset($all[$name]) && empty($all[$name]['pending'])) {
+            throw new \RuntimeException(sprintf('Database "%s" is registered already; its credentials are kept.', $name));
+        }
         $all[$name] = [
             'host' => (string) $settings['host'],
             'port' => (int) $settings['port'],
@@ -94,13 +150,8 @@ final class DatabasePool
             'password' => (string) $settings['password'],
             'kind' => $kind,
             'added' => $all[$name]['added'] ?? gmdate('Y-m-d\TH:i:s\Z'),
-        ];
-        ksort($all);
-        $file = $this->layout->databasePoolFile();
-        if (!is_dir(dirname($file))) {
-            mkdir(dirname($file), 0700, true);
-        }
-        EnvFile::write($file, $all);
+        ] + ($pending ? ['pending' => true] : []);
+        $this->write($all);
     }
 
     /**

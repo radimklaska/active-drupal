@@ -56,7 +56,7 @@ final class EnvironmentManager
     public function preflight(ProjectConfig $config, Environment $environment): array
     {
         $pool = $this->context->databasePool();
-        $result = ['exists' => $this->exists($environment->name), 'allowed' => true, 'reason' => '', 'database' => null, 'scratch_database' => null];
+        $result = ['exists' => $this->exists($environment->name), 'allowed' => true, 'reason' => '', 'database' => null, 'scratch_database' => null, 'pending' => []];
 
         $scratch = $config->environment(EnvironmentName::SCRATCH);
         $wantsScratch = (bool) $config->get('sanitize.enabled', true) && $config->productionEnvironment() !== null;
@@ -64,7 +64,7 @@ final class EnvironmentManager
             $result['scratch_database'] = $scratch->databaseName;
         }
         if ($result['exists']) {
-            return $result;
+            return $this->withPending($result, $pool);
         }
 
         if ($environment->type === Environment::TYPE_PREVIEW) {
@@ -93,6 +93,24 @@ final class EnvironmentManager
         } elseif ($pool->get($environment->databaseName) === null) {
             $result['database'] = $environment->databaseName;
         }
+
+        return $this->withPending($result, $pool);
+    }
+
+    /**
+     * Tells which of the databases asked for have credentials waiting for them already.
+     *
+     * @param array<string, mixed> $result
+     *
+     * @return array<string, mixed>
+     */
+    private function withPending(array $result, DatabasePool $pool): array
+    {
+        $waiting = array_keys($pool->pending());
+        $result['pending'] = array_values(array_intersect(
+            array_filter([$result['database'], $result['scratch_database']], 'is_string'),
+            $waiting,
+        ));
 
         return $result;
     }
