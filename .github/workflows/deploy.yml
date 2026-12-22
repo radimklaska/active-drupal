@@ -182,7 +182,10 @@ jobs:
           ACTIVE24_API_SECRET: ${{ secrets.ACTIVE24_API_SECRET }}
           ACTIVE24_HOSTING_ID: ${{ secrets.ACTIVE24_HOSTING_ID }}
           PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
-          # What this run may deploy, and where: taken from the caller, not from the build.
+          # Where this run may deploy, and from which commit: taken from the caller, not
+          # from the build. Without "ref" the build checks out github.sha (for a pull
+          # request that is its merge commit). This catches a mixed-up artifact; it does
+          # not prove what the build put into the release.
           EXPECTED_ENVIRONMENT: ${{ inputs.environment }}
-          EXPECTED_COMMIT: ${{ inputs.ref == '' && github.event.pull_request.head.sha || '' }}
+          EXPECTED_COMMIT: ${{ inputs.ref == '' && github.sha || '' }}
         run: toolkit/scripts/runner-deploy.sh "$RUNNER_TEMP/artifact/release-plan.json" "$RUNNER_TEMP/release"
