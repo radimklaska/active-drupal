@@ -144,7 +144,7 @@ The `Notifications` workflow sends messages to two channels:
 | Priority | A run of `Deploy`, `Updates`, `Operations` or `Watchdog` that failed, with the reason, and a new pull request of the updates that waits for you, such as a major version. |
 | Normal | Deploys, previews included, rollbacks and merged updates. |
 
-Runs with nothing to tell send nothing. Create a webhook for each channel ([Slack](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/), [Discord](https://support.discord.com/hc/en-us/articles/228383668)) and store it as a repository secret. All are optional, and both services can be used at once:
+Runs with nothing to tell send nothing. Create a webhook for each channel ([Slack](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/) needs an app for it; in Discord it is under *Edit Channel > Integrations > Webhooks*) and store it as a repository secret. All are optional, and both services can be used at once:
 
 | Secret | Channel |
 |---|---|
