@@ -19,7 +19,7 @@ final class ReleasePlanCommand extends BaseCommand
     /** Left out of every release. Patterns are relative to the project root. */
     private const ALWAYS_EXCLUDED = [
         './.git', './.github', './.ddev', './.idea', './.vscode', './node_modules', './private', './.env',
-        './web/sites/*/files', './web/sites/simpletest', './*.sql', './*.sql.gz', './release.tar.gz', './release-plan.json',
+        './web/sites/*/files', './web/sites/simpletest', './tests/playwright', './*.sql', './*.sql.gz', './release.tar.gz', './release-plan.json',
     ];
 
     /** Test code of Drupal core: large and never used on a running site. */
@@ -109,6 +109,7 @@ final class ReleasePlanCommand extends BaseCommand
             'production' => $config->productionEnvironment(),
             'previews' => ['enabled' => $config->previewsEnabled, 'max' => $config->previewsMax, 'ttl_days' => $config->previewsTtlDays],
             'backup' => ['enabled' => (bool) $config->get('backup.enabled', true), 'max_age_hours' => $config->int('backup.max_age_hours', 36, 1, 10000)],
+            'updates' => $config->updates(),
             'install' => ['arguments' => $config->installArguments(), 'post' => $config->installPostSteps()],
         ];
         if ($input->getOption('write')) {

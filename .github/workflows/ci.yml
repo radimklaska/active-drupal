@@ -1,6 +1,6 @@
 # Checks a Drupal project that uses active-drupal: Composer files, PHP syntax,
 # the active-drupal configuration and, optionally, that the site installs from
-# its exported configuration. Needs no secrets, so it is safe for pull requests
+# its exported configuration and passes its Playwright tests. Needs no secrets, so it is safe for pull requests
 # from forks.
 name: Project checks
 
@@ -11,6 +11,10 @@ on:
         description: PHP version to check with. Use the version the host runs.
         type: string
         default: '8.4'
+      ref:
+        description: Branch, tag or commit to check. Default is the commit that started the workflow.
+        type: string
+        default: ''
       working-directory:
         description: Directory of the Drupal project inside the repository.
         type: string
@@ -19,6 +23,22 @@ on:
         description: Install the site from the exported configuration in a throwaway database.
         type: boolean
         default: true
+      fail-on-advisories:
+        description: Fail when a dependency has a known vulnerability. Otherwise only warn.
+        type: boolean
+        default: true
+      browser-tests:
+        description: Run the project's Playwright tests against the installed site. Needs install-test.
+        type: boolean
+        default: false
+      browser-tests-directory:
+        description: Directory of the Playwright tests, with their own package.json and package-lock.json.
+        type: string
+        default: 'tests/playwright'
+      require-own-tests:
+        description: Fail unless at least one browser test other than those in starter.spec.ts ran and passed.
+        type: boolean
+        default: false
       lint-paths:
         description: Space-separated directories with the project's own PHP code.
         type: string
@@ -31,7 +51,7 @@ jobs:
   checks:
     name: Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     defaults:
@@ -54,6 +74,7 @@ jobs:
       - name: Check out the project
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - name: Set up PHP
@@ -78,10 +99,8 @@ jobs:
           restore-keys: composer-${{ runner.os }}-${{ inputs.php-version }}-
 
       - name: Install dependencies
+        id: dependencies
         run: composer install --no-dev --prefer-dist --no-interaction --no-progress
-
-      - name: Look for known vulnerabilities in dependencies
-        run: composer audit --locked --no-dev
 
       - name: Check PHP syntax of the project's own code
         env:
@@ -111,6 +130,12 @@ jobs:
           grep -q 'active-drupal release handover' web/index.php \
             || { echo "::error::web/index.php lacks the release handover block. Add radimklaska/active-drupal to extra.drupal-scaffold.allowed-packages."; exit 1; }
 
+      - name: Refuse browser tests without a site to test
+        if: ${{ inputs.browser-tests && !inputs.install-test }}
+        run: |
+          echo "::error::browser-tests needs install-test: the tests run against the installed site."
+          exit 1
+
       - name: Install the site the way a new environment is installed
         if: ${{ inputs.install-test }}
         run: |
@@ -118,8 +143,11 @@ jobs:
           # The same steps as on the host: install, take the identity of the exported
           # configuration, apply the release, import once more for Configuration Split.
           mapfile -t arguments < <(jq -r '.install.arguments[]' "$RUNNER_TEMP/plan.json")
+          # The browser tests sign in with this password.
+          password="$(openssl rand -hex 16)"
+          printf '%s' "$password" > "$RUNNER_TEMP/admin-password"
           vendor/bin/drush site:install "${arguments[@]}" --yes \
-            --db-url=mysql://drupal:drupal@127.0.0.1:3306/drupal --account-pass="$(openssl rand -hex 16)"
+            --db-url=mysql://drupal:drupal@127.0.0.1:3306/drupal --account-name=admin --account-pass="$password"
           vendor/bin/drush php:script vendor/radimklaska/active-drupal/drupal/align-site-uuid.php
           vendor/bin/drush deploy --yes
           vendor/bin/drush config:import --yes
@@ -135,4 +163,79 @@ jobs:
             echo "::error::The active configuration differs from config/sync after an install. Export the configuration again."
             vendor/bin/drush config:status
             exit 1
+          fi
+
+      - name: Set up Node.js
+        if: ${{ inputs.browser-tests }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install Playwright
+        if: ${{ inputs.browser-tests }}
+        working-directory: ${{ inputs.working-directory }}/${{ inputs.browser-tests-directory }}
+        run: |
+          set -euo pipefail
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Run the browser tests
+        if: ${{ inputs.browser-tests }}
+        env:
+          BASE_URL: http://127.0.0.1:8080
+          PHP_CLI_SERVER_WORKERS: '4'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/browser-tests.json
+          PLAYWRIGHT_HTML_OPEN: never
+          TESTS: ${{ inputs.browser-tests-directory }}
+        run: |
+          set -euo pipefail
+          (cd web && exec php -S 127.0.0.1:8080 .ht.router.php) > "$RUNNER_TEMP/web-server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          if ! curl --silent --show-error --fail --output /dev/null --retry 15 --retry-delay 2 --retry-all-errors "$BASE_URL/"; then
+            echo "::error::The installed site does not answer."
+            tail -n 50 "$RUNNER_TEMP/web-server.log"
+            exit 1
+          fi
+          DRUPAL_ADMIN_USER=admin DRUPAL_ADMIN_PASSWORD="$(cat "$RUNNER_TEMP/admin-password")"
+          export DRUPAL_ADMIN_USER DRUPAL_ADMIN_PASSWORD
+          cd "$TESTS"
+          npx playwright test --reporter=github,list,html,json
+
+      - name: Check that the project's own browser tests ran
+        if: ${{ inputs.require-own-tests }}
+        run: |
+          set -euo pipefail
+          # Skipped tests and the starter test say nothing about the site.
+          passed="$(jq '[.. | objects | .specs? // empty | .[]
+            | select(.file | test("(^|/)starter\\.spec\\.ts$") | not)
+            | select(any(.tests[]; .status == "expected" or .status == "flaky"))] | length' "$RUNNER_TEMP/browser-tests.json")"
+          echo "$passed browser tests of the project passed."
+          if [ "$passed" -eq 0 ]; then
+            echo "::error::None of the project's own Playwright tests ran, so nothing vouches for this change. starter.spec.ts and skipped tests do not count."
+            exit 1
+          fi
+
+      - name: Keep the report of failed browser tests
+        if: ${{ failure() && inputs.browser-tests }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            ${{ inputs.working-directory }}/${{ inputs.browser-tests-directory }}/playwright-report
+            ${{ inputs.working-directory }}/${{ inputs.browser-tests-directory }}/test-results
+          retention-days: 7
+          if-no-files-found: ignore
+
+      # Last, so that a vulnerability published today does not hide what the tests say.
+      - name: Look for known vulnerabilities in dependencies
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          FAIL: ${{ inputs.fail-on-advisories }}
+        run: |
+          set -euo pipefail
+          if ! composer audit --locked --no-dev; then
+            if [ "$FAIL" = true ]; then exit 1; fi
+            echo "::warning::Some dependencies have known vulnerabilities or are abandoned, see the log of this step."
           fi
