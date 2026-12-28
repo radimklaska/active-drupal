@@ -1,13 +1,18 @@
-# Updates Drupal core, modules and all other Composer packages of a project:
-# opens a pull request, checks it, and, when the project asks for it, merges
-# and deploys it. What happens is set under "updates" in active-drupal.yml.
+# Updates Drupal core, modules and all other Composer packages of a project.
+# What happens is set under "updates" in active-drupal.yml.
+#
+# - Security and minor updates share a pull request that is checked and, when the
+#   project asks for it, merged and deployed.
+# - When that fails, the packages with a security fix are tried on their own.
+#   With "security-only" a run does nothing else.
+# - New major versions get a pull request with the test results and a preview. It
+#   is never merged here. An issue names what blocks a new major version.
 #
 # Everything runs in this one workflow. A pull request or a merge made with the
 # token of a workflow starts no other workflows, so the checks and the deploys
 # are called from here.
 #
-# The job that runs third-party code (Composer plugins, Drupal) cannot write to
-# the repository and holds no secret. The jobs that can do not run any.
+# The calling job has to grant "contents", "pull-requests" and "issues" write.
 name: Update
 
 on:
@@ -23,6 +28,10 @@ on:
         default: ''
       dry-run:
         description: Only show what would be updated.
+        type: boolean
+        default: false
+      security-only:
+        description: Install only what fixes known vulnerabilities, for an extra run right after Drupal's security releases.
         type: boolean
         default: false
       merge-method:
@@ -56,9 +65,6 @@ on:
 permissions:
   contents: read
 
-env:
-  UPDATE_BRANCH: active-drupal/updates
-
 jobs:
   permission:
     name: Check the repository setting
@@ -87,343 +93,60 @@ jobs:
           esac
           printf '%s\n' "$answer"
 
-  prepare:
-    name: Look for updates
+  updates:
+    name: Security and minor updates
     needs: permission
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    outputs:
-      auto-merge: ${{ steps.settings.outputs.auto-merge }}
-      deploy: ${{ steps.settings.outputs.deploy }}
-      browser-tests: ${{ steps.settings.outputs.browser-tests }}
-      base: ${{ steps.settings.outputs.base }}
-      changed: ${{ steps.changes.outputs.changed }}
-    services:
-      database:
-        image: mariadb:11.4
-        env:
-          MARIADB_DATABASE: drupal
-          MARIADB_USER: drupal
-          MARIADB_PASSWORD: drupal
-          MARIADB_ROOT_PASSWORD: root
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=5s --health-timeout=5s --health-retries=20
-    steps:
-      - name: Check out the project
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.branch || github.event.repository.default_branch }}
-          persist-credentials: false
-
-      - name: Get the toolkit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: radimklaska/active-drupal
-          ref: ${{ inputs.toolkit-ref }}
-          path: .active-drupal-toolkit
-          persist-credentials: false
-
-      - name: Set up PHP
-        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
-        with:
-          php-version: ${{ inputs.php-version }}
-          tools: composer:v2
-          coverage: none
-
-      - name: Read the settings of the project
-        id: settings
-        env:
-          ACTIVE_DRUPAL_PROJECT_DIR: ${{ github.workspace }}
-          SETTING_MISSING: ${{ needs.permission.outputs.missing }}
-          DRY_RUN: ${{ inputs.dry-run }}
-        run: |
-          set -euo pipefail
-          composer install --no-dev --no-interaction --no-progress --no-scripts --no-plugins --working-dir=.active-drupal-toolkit
-          php .active-drupal-toolkit/bin/active-drupal release:plan > "$RUNNER_TEMP/plan.json"
-          enabled="$(jq -r '.updates.enabled' "$RUNNER_TEMP/plan.json")"
-          auto_merge="$(jq -r '.updates.auto_merge' "$RUNNER_TEMP/plan.json")"
-          browser_tests=false
-          if [ -f tests/playwright/package-lock.json ]; then browser_tests=true; fi
-          # The starter test that "init" adds knows nothing about the site, so it does not count.
-          own_tests=''
-          if [ "$browser_tests" = true ]; then
-            own_tests="$(find tests/playwright -name node_modules -prune -o -type f \
-              \( -name '*.spec.*' -o -name '*.test.*' \) ! -name 'starter.spec.ts' -size +0 -print)"
-          fi
-          active="$enabled"
-          reason='Updates are turned off in active-drupal.yml.'
-          if [ "$enabled" = true ] && [ "$auto_merge" = true ] && [ -z "$own_tests" ]; then
-            active=false
-            reason='Automatic updates are inactive: this project has no Playwright tests of its own yet. Add some to tests/playwright/specs, next to starter.spec.ts, which does not count. Or set updates.auto_merge to false in active-drupal.yml to get pull requests that you merge yourself.'
-            echo "::warning title=Automatic updates are inactive::$reason"
-          fi
-          if [ "$enabled" = true ] && [ "$SETTING_MISSING" = true ]; then
-            help="This repository does not let workflows open pull requests. Turn on \"Allow GitHub Actions to create and approve pull requests\" at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/settings/actions, or run \"vendor/bin/active-drupal init\" again on a machine where the gh tool is signed in as an administrator of the repository."
-            echo "$help" >> "$GITHUB_STEP_SUMMARY"
-            if [ "$active" = true ] && [ "$DRY_RUN" != true ]; then
-              echo "::error title=A repository setting is missing::$help"
-              exit 1
-            fi
-            echo "::warning title=A repository setting is missing::$help"
-          fi
-          {
-            echo "active=$active"
-            echo "auto-merge=$auto_merge"
-            echo "deploy=$(jq -c '.updates.deploy' "$RUNNER_TEMP/plan.json")"
-            echo "browser-tests=$browser_tests"
-            echo "base=$(git rev-parse HEAD)"
-          } >> "$GITHUB_OUTPUT"
-          if [ "$active" != true ]; then
-            echo "$reason" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Install the site as it is now
-        if: ${{ steps.settings.outputs.active == 'true' }}
-        run: |
-          set -euo pipefail
-          composer install --prefer-dist --no-interaction --no-progress
-          mapfile -t arguments < <(jq -r '.install.arguments[]' "$RUNNER_TEMP/plan.json")
-          vendor/bin/drush site:install "${arguments[@]}" --yes \
-            --db-url=mysql://drupal:drupal@127.0.0.1:3306/drupal --account-pass="$(openssl rand -hex 16)"
-          vendor/bin/drush php:script vendor/radimklaska/active-drupal/drupal/align-site-uuid.php
-          vendor/bin/drush deploy --yes
-          vendor/bin/drush config:import --yes
-
-      - name: Update the packages
-        id: update
-        if: ${{ steps.settings.outputs.active == 'true' }}
-        run: |
-          set -euo pipefail
-          # Ids of the advisories that apply to composer.lock. The exit code only says that there are some.
-          advisories() {
-            { composer audit --locked --no-dev --format=json || true; } | jq -r '[.advisories[]?[]?.advisoryId] | unique[]' | LC_ALL=C sort
-          }
-          advisories > "$RUNNER_TEMP/advisories-before.txt"
-          update=(composer update --with-all-dependencies --prefer-dist --no-interaction --no-progress)
-          if ! "${update[@]}"; then
-            # Composer refuses packages with known vulnerabilities. One without a fixed release
-            # would hold back every other update, security updates included. Malware stays blocked.
-            echo "::warning::Trying again and allowing packages with known vulnerabilities, because a fixed release may not exist yet."
-            COMPOSER_POLICY_ADVISORIES_BLOCK=0 "${update[@]}"
-          fi
-          advisories > "$RUNNER_TEMP/advisories-after.txt"
-          new="$(LC_ALL=C comm -13 "$RUNNER_TEMP/advisories-before.txt" "$RUNNER_TEMP/advisories-after.txt")"
-          if [ -n "$new" ]; then
-            echo "::error::The updates would bring in new known vulnerabilities: $(tr '\n' ' ' <<< "$new")"
-            exit 1
-          fi
-          if [ -s "$RUNNER_TEMP/advisories-after.txt" ]; then
-            echo "Known vulnerabilities that remain after the updates: $(paste -sd ' ' "$RUNNER_TEMP/advisories-after.txt")" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-          if git diff --quiet -- composer.lock; then
-            echo "Everything is up to date." | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Run the database updates and export what they changed in the configuration
-        if: ${{ steps.update.outputs.changed == 'true' }}
-        run: |
-          set -euo pipefail
-          vendor/bin/drush updatedb --yes
-          vendor/bin/drush cache:rebuild
-          vendor/bin/drush config:export --yes
-
-      - name: Update the test tools along with the site
-        if: ${{ steps.update.outputs.changed == 'true' && steps.settings.outputs.browser-tests == 'true' }}
-        working-directory: tests/playwright
-        run: npm update --package-lock-only --ignore-scripts --no-audit --no-fund
-
-      - name: Collect the changes
-        id: changes
-        if: ${{ steps.update.outputs.changed == 'true' }}
-        run: |
-          set -euo pipefail
-          paths=(composer.lock)
-          if [ -d config ]; then paths+=(config); fi
-          if [ -f tests/playwright/package-lock.json ]; then paths+=(tests/playwright/package-lock.json); fi
-          git add --all -- "${paths[@]}"
-          git diff --cached --stat
-          git diff --cached --binary > "$RUNNER_TEMP/update.patch"
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-
-      - name: Hand the changes to the next job
-        if: ${{ steps.changes.outputs.changed == 'true' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: update
-          path: ${{ runner.temp }}/update.patch
-          retention-days: 7
-          if-no-files-found: error
-
-  pull-request:
-    name: Open the pull request
-    needs: prepare
-    if: ${{ needs.prepare.outputs.changed == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    if: ${{ !inputs.security-only }}
+    uses: ./.github/workflows/update-packages.yml
     permissions:
       contents: write
       pull-requests: write
-    outputs:
-      number: ${{ steps.publish.outputs.number }}
-      commit: ${{ steps.publish.outputs.commit }}
-    steps:
-      - name: Check out the commit that was updated
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.prepare.outputs.base }}
-
-      - name: Get the changes
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: update
-          path: ${{ runner.temp }}/update
-
-      - name: Apply the changes
-        run: |
-          set -euo pipefail
-          git apply --index "$RUNNER_TEMP/update/update.patch"
-          # The patch comes from a job that ran third-party code: accept the expected files only.
-          while IFS= read -r -d '' path; do
-            case "$path" in
-              composer.lock|tests/playwright/package-lock.json) ;;
-              config/*.yml|config/*.htaccess) ;;
-              *) echo "::error::The update changes a file it must not change: $path"; exit 1 ;;
-            esac
-          done < <(git diff --cached --name-only --no-renames -z)
-
-      - name: Describe the changes
-        run: |
-          set -euo pipefail
-          versions='[(.packages + .["packages-dev"])[] | {key: .name, value: (.version + (if (.version | startswith("dev-")) then " " + ((.source.reference // "")[0:7]) else "" end))}] | from_entries'
-          git show HEAD:composer.lock | jq "$versions" > "$RUNNER_TEMP/before.json"
-          jq "$versions" composer.lock > "$RUNNER_TEMP/after.json"
-          {
-            echo "Updates of Drupal core, modules and other packages, made by the **Updates** workflow."
-            echo
-            echo "| Package | From | To |"
-            echo "|---|---|---|"
-            jq -rn --slurpfile before "$RUNNER_TEMP/before.json" --slurpfile after "$RUNNER_TEMP/after.json" '
-              def clean: gsub("[^A-Za-z0-9 ._/+-]"; "");
-              $before[0] as $b | $after[0] as $a | ($b + $a | keys[])
-              | select($b[.] != $a[.])
-              | "| \(. | clean) | \($b[.] // "new" | clean) | \($a[.] // "removed" | clean) |"'
-            echo
-            if ! git diff --cached --quiet -- config; then
-              echo "The updates also changed the exported configuration."
-              echo
-            fi
-            echo "[The run that checks this pull request]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID). The next run replaces the contents of this branch."
-          } > "$RUNNER_TEMP/body.md"
-          cat "$RUNNER_TEMP/body.md" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Publish the pull request
-        id: publish
-        if: ${{ !inputs.dry-run }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TARGET: ${{ inputs.branch || github.event.repository.default_branch }}
-          AUTO_MERGE: ${{ needs.prepare.outputs.auto-merge }}
-        run: |
-          set -euo pipefail
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git switch --create "$UPDATE_BRANCH"
-          message=(--message 'Update Drupal core, modules and other packages')
-          if [ "$AUTO_MERGE" = true ]; then
-            # Everything is tested here. Without this GitHub also prepares the workflows that
-            # listen to pull requests and holds them until a person approves them, for nothing.
-            # When a person merges the pull request, they stay useful: one of them is the preview.
-            message+=(--message '[skip ci] The Updates workflow tests this commit.')
-          fi
-          git commit --quiet "${message[@]}"
-          git push --force origin "HEAD:refs/heads/$UPDATE_BRANCH"
-          title='Update Drupal core, modules and other packages'
-          number="$(gh pr list --head "$UPDATE_BRANCH" --base "$TARGET" --state open --json number,isCrossRepository --jq 'map(select(.isCrossRepository | not))[0].number // empty')"
-          if [ -n "$number" ]; then
-            gh pr edit "$number" --body-file "$RUNNER_TEMP/body.md"
-          else
-            if ! gh pr create --head "$UPDATE_BRANCH" --base "$TARGET" --title "$title" --body-file "$RUNNER_TEMP/body.md"; then
-              echo "::error::The pull request could not be opened. If GitHub says that it is not permitted, turn on \"Allow GitHub Actions to create and approve pull requests\" at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/settings/actions."
-              exit 1
-            fi
-            number="$(gh pr list --head "$UPDATE_BRANCH" --base "$TARGET" --state open --json number --jq '.[0].number')"
-          fi
-          echo "number=$number" >> "$GITHUB_OUTPUT"
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-  tests:
-    name: Test the updates
-    needs: [prepare, pull-request]
-    if: ${{ !inputs.dry-run }}
-    uses: ./.github/workflows/ci.yml
     with:
-      ref: ${{ needs.pull-request.outputs.commit }}
+      kind: compatible
+      setting-missing: ${{ needs.permission.outputs.missing == 'true' }}
       php-version: ${{ inputs.php-version }}
-      browser-tests: ${{ needs.prepare.outputs.browser-tests == 'true' }}
-      require-own-tests: ${{ needs.prepare.outputs.auto-merge == 'true' }}
-      # The first job made sure that the updates add none.
-      fail-on-advisories: false
+      branch: ${{ inputs.branch || github.event.repository.default_branch }}
+      dry-run: ${{ inputs.dry-run }}
+      merge-method: ${{ inputs.merge-method }}
+      toolkit-ref: ${{ inputs.toolkit-ref }}
 
-  merge:
-    name: Merge the pull request
-    needs: [prepare, pull-request, tests]
-    if: ${{ needs.prepare.outputs.auto-merge == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  # One update that breaks the site must not hold back a security fix.
+  security:
+    name: Security fixes only
+    needs: [permission, updates]
+    if: >-
+      ${{ !cancelled() && (inputs.security-only || (needs.updates.result == 'failure'
+      && needs.updates.outputs.merged == '' && needs.permission.outputs.missing == 'false')) }}
+    uses: ./.github/workflows/update-packages.yml
     permissions:
       contents: write
       pull-requests: write
-    outputs:
-      commit: ${{ steps.merge.outputs.commit }}
-    steps:
-      - name: Merge what was tested
-        id: merge
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TARGET: ${{ inputs.branch || github.event.repository.default_branch }}
-          BASE: ${{ needs.prepare.outputs.base }}
-          COMMIT: ${{ needs.pull-request.outputs.commit }}
-          NUMBER: ${{ needs.pull-request.outputs.number }}
-          METHOD: ${{ inputs.merge-method }}
-        run: |
-          set -euo pipefail
-          case "$METHOD" in merge|squash|rebase) ;; *) echo "::error::Unknown merge method: $METHOD"; exit 1 ;; esac
-          # The tests ran on top of this commit. When the branch has moved on, the combination is untested.
-          if [ "$(gh api "repos/$GH_REPO/commits/$TARGET" --jq .sha)" != "$BASE" ]; then
-            echo "::warning::$TARGET changed while the updates were tested. The next run tries again."
-            exit 0
-          fi
-          gh pr merge "$NUMBER" "--$METHOD" --match-head-commit "$COMMIT" --delete-branch
-          commit="$(gh pr view "$NUMBER" --json mergeCommit --jq '.mergeCommit.oid // empty')"
-          if [ -z "$commit" ]; then
-            echo "::error::Pull request $NUMBER was not merged right away. Nothing is deployed."
-            exit 1
-          fi
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+    with:
+      kind: security
+      setting-missing: ${{ needs.permission.outputs.missing == 'true' }}
+      tested-lock: ${{ needs.updates.outputs.lock }}
+      php-version: ${{ inputs.php-version }}
+      branch: ${{ inputs.branch || github.event.repository.default_branch }}
+      dry-run: ${{ inputs.dry-run }}
+      merge-method: ${{ inputs.merge-method }}
+      toolkit-ref: ${{ inputs.toolkit-ref }}
 
   deploy:
     name: Deploy the updates
-    needs: [prepare, merge]
-    if: ${{ needs.merge.outputs.commit != '' && needs.prepare.outputs.deploy != '[]' }}
+    needs: [updates, security]
+    if: >-
+      ${{ !cancelled() && (needs.updates.outputs.merged != '' || needs.security.outputs.merged != '')
+      && (needs.security.outputs.deploy || needs.updates.outputs.deploy) != '[]' }}
     strategy:
       # One after the other, in the order of the setting; a failure stops the rest.
       fail-fast: true
       max-parallel: 1
       matrix:
-        environment: ${{ fromJSON(needs.prepare.outputs.deploy) }}
+        environment: ${{ fromJSON(needs.security.outputs.deploy || needs.updates.outputs.deploy || '[]') }}
     uses: ./.github/workflows/deploy.yml
     with:
       environment: ${{ matrix.environment }}
-      ref: ${{ needs.merge.outputs.commit }}
+      ref: ${{ needs.security.outputs.merged || needs.updates.outputs.merged }}
       php-version: ${{ inputs.php-version }}
       toolkit-ref: ${{ inputs.toolkit-ref }}
     secrets:
@@ -436,3 +159,120 @@ jobs:
       ACTIVE24_API_SECRET: ${{ secrets.ACTIVE24_API_SECRET }}
       ACTIVE24_HOSTING_ID: ${{ secrets.ACTIVE24_HOSTING_ID }}
       PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+
+  # After the others, so that it starts from what they merged.
+  major:
+    name: Major updates
+    needs: [permission, updates, security, deploy]
+    if: ${{ !cancelled() && !inputs.security-only && needs.permission.outputs.missing != '' }}
+    uses: ./.github/workflows/update-packages.yml
+    permissions:
+      contents: write
+      pull-requests: write
+    with:
+      kind: major
+      setting-missing: ${{ needs.permission.outputs.missing == 'true' }}
+      php-version: ${{ inputs.php-version }}
+      branch: ${{ inputs.branch || github.event.repository.default_branch }}
+      dry-run: ${{ inputs.dry-run }}
+      merge-method: ${{ inputs.merge-method }}
+      toolkit-ref: ${{ inputs.toolkit-ref }}
+
+  preview:
+    name: Preview of the major updates
+    needs: major
+    # Also when the tests failed: the site shows why.
+    if: ${{ !cancelled() && needs.major.outputs.commit != '' && needs.major.outputs.previews == 'true' }}
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: pr-${{ needs.major.outputs.number }}
+      ref: ${{ needs.major.outputs.commit }}
+      php-version: ${{ inputs.php-version }}
+      toolkit-ref: ${{ inputs.toolkit-ref }}
+    secrets:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      ACTIVE24_API_KEY: ${{ secrets.ACTIVE24_API_KEY }}
+      ACTIVE24_API_SECRET: ${{ secrets.ACTIVE24_API_SECRET }}
+      ACTIVE24_HOSTING_ID: ${{ secrets.ACTIVE24_HOSTING_ID }}
+      PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+
+  report:
+    name: Report on the major updates
+    needs: [major, preview]
+    if: ${{ !cancelled() && !inputs.dry-run && !inputs.security-only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Tell the pull request how it went
+        if: ${{ needs.major.outputs.number != '' }}
+        env:
+          NUMBER: ${{ needs.major.outputs.number }}
+          TESTS: ${{ needs.major.outputs.tests }}
+          PREVIEW: ${{ needs.preview.result }}
+          PREVIEW_URL: ${{ needs.preview.outputs.url }}
+        run: |
+          set -euo pipefail
+          case "$TESTS" in
+            success) body='The checks and the Playwright tests **passed**.' ;;
+            failure) body='The checks or the Playwright tests **failed**.' ;;
+            *) body='The tests **did not finish**.' ;;
+          esac
+          body+=" [See the run]($RUN_URL)."
+          case "$PREVIEW" in
+            success) body+=$'\n\n'"Preview: $PREVIEW_URL. It asks for the preview user name and password." ;;
+            failure) body+=$'\n\nThe preview could not be deployed. The run says why.' ;;
+          esac
+          gh pr comment "$NUMBER" --edit-last --create-if-none --body "$body"
+
+      - name: Keep the issue about blocked major versions up to date
+        if: ${{ needs.major.outputs.blocked != '' }}
+        env:
+          BLOCKED: ${{ needs.major.outputs.blocked }}
+        run: |
+          set -euo pipefail
+          marker='<!-- active-drupal: blocked major updates -->'
+          title='Major updates that something blocks'
+          # The list comes from a job that ran third-party code.
+          list="$(jq -r '
+            def clean: gsub("[^A-Za-z0-9 ._/+^|~<>=!,*@-]"; "") | .[0:200];
+            .[] | "### \(.package | clean) \(.to | clean)\n\nInstalled: \(.from | clean). "
+              + (if .by == [] then "Composer finds no combination of packages that allows it. The run has the details."
+                 else "These installed packages do not allow it yet:\n\n" + ([.by[] | "- `\(.package | clean)` \(.version | clean) allows `\(.allows | clean)`"] | join("\n")) end) + "\n"' <<< "$BLOCKED")"
+          existing="$(gh api --method GET "repos/$GH_REPO/issues" -f creator='github-actions[bot]' -f state=all -f per_page=100 \
+            | jq -c --arg marker "$marker" '[.[] | select(.pull_request == null and ((.body // "") | startswith($marker)))][0] // empty')" || existing=unavailable
+          number=''; state=''; before=''
+          if [ "$existing" = unavailable ]; then
+            echo "::warning::The issues of this repository cannot be read, so there is no note about blocked major versions."
+            exit 0
+          elif [ -n "$existing" ]; then
+            number="$(jq -r .number <<< "$existing")"; state="$(jq -r .state <<< "$existing")"
+            before="$(jq -r '.body | gsub("\r"; "")' <<< "$existing")"
+          fi
+          if [ -z "$list" ]; then
+            if [ "$state" = open ]; then
+              gh issue close "$number" --comment "Nothing blocks a major version any more. [See the run]($RUN_URL)."
+            fi
+            exit 0
+          fi
+          body="$marker"$'\n'"These major versions are out, but this project cannot have them yet. The **Updates** workflow looks every day, keeps this list current and opens a pull request when the way is free."$'\n\n'"$list"
+          printf '%s\n' "$list" >> "$GITHUB_STEP_SUMMARY"
+          # Closing the issue silences it until the list changes.
+          if [ "$body" = "$before" ]; then
+            echo "Issue $number says so already."
+          elif [ "$state" = open ]; then
+            printf '%s' "$body" | gh issue edit "$number" --body-file -
+          else
+            printf '%s' "$body" | gh issue create --title "$title" --body-file - \
+              || echo "::warning::The issue about blocked major versions could not be opened. Are issues turned on for this repository?"
+          fi
