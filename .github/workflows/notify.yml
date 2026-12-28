@@ -1,6 +1,6 @@
 # Tells Slack and Discord how another workflow of the project went: failures and
-# what waits for a person in a priority channel, deploys and updates in a normal
-# one. Meant to be called when that workflow has finished ("workflow_run"), so a
+# what waits for a person in a priority channel, together with deploys to
+# production, and all other deploys and updates in a normal one. Meant to be called when that workflow has finished ("workflow_run"), so a
 # problem here never touches a deploy. Called any other way, it sends a test message.
 #
 # It runs no code of the project and holds no secret of the host.

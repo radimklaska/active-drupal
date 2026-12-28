@@ -103,19 +103,31 @@ final class RunnerNotifyTest extends TestCase
         return $sent;
     }
 
-    public function testDeployGoesToTheNormalChannel(): void
+    public function testDeployOfDevelopmentGoesToTheNormalChannel(): void
     {
-        $this->finishedRun([], [['name' => 'Production / Build', 'conclusion' => 'success'], ['name' => 'Production / Deploy to prod', 'conclusion' => 'success']]);
-        $this->api('deployments', [['id' => 3]]);
-        $this->api('deployments/3/statuses', [['environment_url' => 'https://www.example.com']]);
+        $this->finishedRun([], [['name' => 'Development / Build', 'conclusion' => 'success'], ['name' => 'Development / Deploy to dev', 'conclusion' => 'success']]);
+        $this->api('deployments', [['id' => 3, 'production_environment' => false]]);
+        $this->api('deployments/3/statuses', [['environment_url' => 'https://dev.example.com']]);
 
         $sent = $this->notify();
 
         self::assertSame(['discord.example_normal', 'hooks.slack.example_normal'], array_keys($sent));
-        self::assertStringContainsString('site: deployed prod', $sent['hooks.slack.example_normal']);
+        self::assertStringContainsString('site: deployed dev', $sent['hooks.slack.example_normal']);
         self::assertStringContainsString('|New &lt;menu&gt; for @everyone (#5)>', $sent['hooks.slack.example_normal']);
         self::assertStringContainsString('New \<menu\> for @everyone', $sent['discord.example_normal']);
-        self::assertStringContainsString('https://www.example.com', $sent['discord.example_normal']);
+        self::assertStringContainsString('https://dev.example.com', $sent['discord.example_normal']);
+    }
+
+    public function testDeployOfProductionGoesToThePriorityChannel(): void
+    {
+        $this->finishedRun([], [['name' => 'Production / Deploy to live', 'conclusion' => 'success']]);
+        // Whatever its name is.
+        $this->api('deployments', [['id' => 3, 'production_environment' => true]]);
+
+        $sent = $this->notify();
+
+        self::assertSame(['discord.example_priority', 'hooks.slack.example_priority'], array_keys($sent));
+        self::assertStringContainsString('site: deployed live', $sent['discord.example_priority']);
     }
 
     public function testFailureGoesToThePriorityChannelWithItsReason(): void
@@ -138,7 +150,7 @@ final class RunnerNotifyTest extends TestCase
     {
         $this->finishedRun(['name' => 'Updates', 'event' => 'schedule'], [
             ['name' => 'updates / Security and minor updates / Merge the pull request', 'conclusion' => 'success'],
-            ['name' => 'updates / Deploy the updates (prod) / Deploy to prod', 'conclusion' => 'success'],
+            ['name' => 'updates / Deploy development (dev) / Deploy to dev', 'conclusion' => 'success'],
         ]);
         $pull = static fn (int $number, string $title, array $values): array => $values + [
             'number' => $number, 'title' => $title, 'html_url' => 'https://github.com/me/site/pull/' . $number,
@@ -155,12 +167,30 @@ final class RunnerNotifyTest extends TestCase
         $sent = $this->notify('7', ['SLACK_WEBHOOK' => self::CHANNELS['SLACK_WEBHOOK'], 'SLACK_WEBHOOK_PRIORITY' => self::CHANNELS['SLACK_WEBHOOK_PRIORITY']]);
 
         self::assertCount(2, $sent);
-        self::assertStringContainsString('site: deployed prod', $sent['hooks.slack.example_normal']);
+        self::assertStringContainsString('site: deployed dev', $sent['hooks.slack.example_normal']);
         self::assertStringContainsString('Merged: Minor (#1)', $sent['hooks.slack.example_normal']);
         self::assertStringContainsString('site: Updates needs you', $sent['hooks.slack.example_priority']);
         self::assertStringContainsString('Waiting for you: Major (#2)', $sent['hooks.slack.example_priority']);
         self::assertStringNotContainsString('yesterday', implode($sent));
         self::assertStringNotContainsString('By a person', implode($sent));
+    }
+
+    public function testUpdatesThatWentLiveAreToldOnceInEachChannel(): void
+    {
+        $this->finishedRun(['name' => 'Updates', 'event' => 'schedule'], [
+            ['name' => 'updates / Security and minor updates / Merge the pull request', 'conclusion' => 'success'],
+            ['name' => 'updates / Deploy the updates (prod) / Deploy to prod', 'conclusion' => 'success'],
+        ]);
+        $this->api('pulls', [[
+            'number' => 1, 'title' => 'Minor', 'html_url' => 'https://github.com/me/site/pull/1', 'user' => ['login' => 'github-actions[bot]'],
+            'head' => ['ref' => 'active-drupal/updates'], 'state' => 'closed', 'merged_at' => '2026-12-28T10:10:00Z', 'created_at' => '2026-12-28T10:05:00Z',
+        ]]);
+
+        $sent = $this->notify('7', ['SLACK_WEBHOOK' => self::CHANNELS['SLACK_WEBHOOK'], 'SLACK_WEBHOOK_PRIORITY' => self::CHANNELS['SLACK_WEBHOOK_PRIORITY']]);
+
+        self::assertSame(['hooks.slack.example_priority'], array_keys($sent));
+        self::assertStringContainsString('site: deployed prod', $sent['hooks.slack.example_priority']);
+        self::assertStringContainsString('Merged: Minor (#1)', $sent['hooks.slack.example_priority']);
     }
 
     public function testWithoutAPriorityChannelNothingIsLost(): void

@@ -6,7 +6,8 @@
 #
 # There are two channels. The priority one gets what a person has to look at: a
 # run that failed, and a pull request of the updates that waits for somebody.
-# The normal one gets what went well: deploys, rollbacks and merged updates. A
+# It also gets the news about production: a deploy or a rollback there. The normal
+# one gets everything else that went well: other deploys and merged updates. A
 # run with none of these sends nothing, so an uneventful day is a quiet one.
 #
 # Everything is read from the API of GitHub after the run, so the workflows that
@@ -162,33 +163,46 @@ priority="$(jq -c --arg project "$project" --arg outcome "$outcome" --argjson li
     elif $waiting != [] then {icon: "🟠", title: "\($project): \(.name) needs you", url: .html_url, lines: $waiting}
     else empty end' <<< "$run")"
 
-# --- The normal channel ---
+# --- What went well: production in the priority channel, the rest in the normal one ---
 
 sites='[]'
 while IFS=$'\t' read -r what name; do
   [ -n "$name" ] || continue
   site=""
+  # Without a record, the name that "init" gives to production has to do.
+  production=false
+  [ "$name" != prod ] || production=true
   # Recorded by runner-record.sh, when the project lets it.
-  if id="$(gh api "$api/deployments?environment=$name&per_page=1" --jq '.[0].id // empty' 2>/dev/null)" && [ -n "$id" ]; then
+  if record="$(gh api "$api/deployments?environment=$name&per_page=1" --jq '.[0] // empty | "\(.id) \(.production_environment == true)"' 2>/dev/null)" && [ -n "$record" ]; then
+    id="${record% *}"
+    production="${record#* }"
     site="$(gh api "$api/deployments/$id/statuses?per_page=1" --jq '.[0].environment_url // empty' 2>/dev/null || true)"
   fi
   [[ "$site" =~ ^https://[A-Za-z0-9.-]+/?$ ]] || site=""
-  sites="$(jq -c --arg what "$what" --arg name "$name" --arg site "$site" '. + [{what: $what, name: $name, site: $site}]' <<< "$sites")"
+  sites="$(jq -c --arg what "$what" --arg name "$name" --arg site "$site" --argjson production "$production" \
+    '. + [{what: $what, name: $name, site: $site, production: $production}]' <<< "$sites")"
 done < <(jq -r '.[] | select(.conclusion == "success") | .name
   | (capture("(^| / )Deploy to (?<name>[a-z][a-z0-9-]*)$") | "deployed\t\(.name)"),
     (capture("(^| / )rollback(-with-database)? \\((?<name>[a-z][a-z0-9-]*)\\)$") | "rolled back\t\(.name)")' <<< "$jobs")
 
-normal="$(jq -c --arg project "$project" --argjson sites "$sites" --argjson change "$change" --argjson pulls "$pulls" '
+good_news() {
+  jq -c --argjson production "$1" --arg project "$project" --argjson sites "$sites" --argjson change "$change" --argjson pulls "$pulls" '
   [$pulls[] | select(.merged) | {text: "Merged: \(.text)", url}] as $merged
-  | [$sites | group_by(.what)[] | "\(.[0].what) \(map(.name) | join(", "))"] as $did
-  | if $did == [] and $merged == [] then empty
+  | [$sites[] | select(.production == $production)] as $mine
+  | [$mine | group_by(.what)[] | "\(.[0].what) \(map(.name) | join(", "))"] as $did
+  # Merged updates are told along with the sites they went to, or on their own when they went to none.
+  | if $did == [] and ($merged == [] or $production or $sites != []) then empty
     else {icon: "🟢", title: "\($project): \($did + (if $did == [] then ["updates merged"] else [] end) | join(", "))", url: .html_url,
-      lines: ($change + $merged + [$sites[] | select(.site != "") | {text: .site, url: .site}])} end' <<< "$run")"
+      lines: ($change + $merged + [$mine[] | select(.site != "") | {text: .site, url: .site}])} end' <<< "$run"
+}
+live="$(good_news true)"
+normal="$(good_news false)"
 
-if [ -z "$priority$normal" ]; then
+if [ -z "$priority$live$normal" ]; then
   log "Nothing to report."
   exit 0
 fi
 [ -z "$priority" ] || send priority "$priority"
+[ -z "$live" ] || send priority "$live"
 [ -z "$normal" ] || send normal "$normal"
 finish

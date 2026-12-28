@@ -11,7 +11,7 @@ Git-driven Drupal environments on low-cost SSH hosting: atomic releases, a previ
 - **Backups** before every deploy and on a schedule, with optional encrypted off-site copies.
 - **Automatic updates**: a daily check for new versions of Drupal core, modules and all other Composer packages, and an extra one for security fixes right after Drupal releases them. They get a pull request, and when the [Playwright](https://playwright.dev/) tests pass it is merged and deployed. New major versions wait for a person. New projects start with this on, and it becomes active when they have tests of their own; `updates` in `active-drupal.yml` turns it down or off.
 - **Visual comparison**: Playwright photographs the pages you name and shows what a pull request or a deploy changed.
-- **Notifications** in Slack, Discord or both: a priority channel for what needs you, a normal one for deploys and updates.
+- **Notifications** in Slack, Discord or both: a priority channel for what needs you and what goes live, a normal one for the rest.
 - **Sanitized data** for every environment below production.
 - **Per-environment settings and secrets** kept on the host, outside the repository.
 - **Protected non-production sites**: a password in front of them, and no indexing by search engines.
@@ -141,8 +141,8 @@ The `Notifications` workflow sends messages to two channels:
 
 | Channel | What goes there |
 |---|---|
-| Priority | A run of `Deploy`, `Updates`, `Operations` or `Watchdog` that failed, with the reason, and a new pull request of the updates that waits for you, such as a major version. |
-| Normal | Deploys, previews included, rollbacks and merged updates. |
+| Priority | A run of `Deploy`, `Updates`, `Operations` or `Watchdog` that failed, with the reason, and a new pull request of the updates that waits for you, such as a major version. Also every deploy to production and every rollback of it. |
+| Normal | Deploys to development and previews, their rollbacks, and merged updates that were not deployed. |
 
 Runs with nothing to tell send nothing. Create a webhook for each channel ([Slack](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/) needs an app for it; in Discord it is under *Edit Channel > Integrations > Webhooks*) and store it as a repository secret. All are optional, and both services can be used at once:
 

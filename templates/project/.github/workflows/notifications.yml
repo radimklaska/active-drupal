@@ -1,7 +1,8 @@
 # Messages to Slack, Discord or both. The priority channel gets failed runs and
-# pull requests of the updates that wait for you, the normal channel gets deploys
-# and merged updates. Nothing is sent until one of the secrets below is set; each
-# holds the webhook of one channel.
+# pull requests of the updates that wait for you, and tells when production was
+# deployed. The normal channel gets the deploys of development and previews, and
+# merged updates that were not deployed. Nothing is sent until one of the secrets
+# below is set; each holds the webhook of one channel.
 #
 # GitHub reads this file from the default branch only. To test the channels:
 # Actions > Notifications > Run workflow.

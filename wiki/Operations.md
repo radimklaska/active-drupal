@@ -96,7 +96,7 @@ When a check fails, the run fails, and GitHub notifies the people who are set to
 
 ## Notifications
 
-The **Notifications** workflow reports finished runs to Slack, Discord or both. The priority channel gets failed runs and new pull requests of the updates that wait for a person; the normal channel gets deploys, rollbacks and merged updates. A run with nothing to tell sends nothing.
+The **Notifications** workflow reports finished runs to Slack, Discord or both. The priority channel gets failed runs and new pull requests of the updates that wait for a person, and also deploys to production and rollbacks of it. The normal channel gets the same for development and previews, and merged updates that were not deployed. A run with nothing to tell sends nothing.
 
 Each channel has a webhook, stored as a repository secret: see [[Secrets and settings]]. Without a priority webhook its messages go to the normal channel. Start the workflow by hand to send a test message to every channel.
 
