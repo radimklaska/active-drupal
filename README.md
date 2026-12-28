@@ -144,7 +144,7 @@ The *Deployments* page of your project's repository (`https://github.com/<owner>
 
 ## Documentation
 
-The [wiki](https://github.com/radimklaska/active-drupal/wiki):
+The [wiki](https://github.com/radimklaska/active-drupal/wiki). Its pages are in the directory [`wiki`](wiki): change them there, in a pull request. The `Wiki` workflow publishes them after the merge and replaces what was edited on the wiki itself.
 
 - [Getting started](https://github.com/radimklaska/active-drupal/wiki/Getting-started) and [How it works](https://github.com/radimklaska/active-drupal/wiki/How-it-works)
 - [Configuration](https://github.com/radimklaska/active-drupal/wiki/Configuration), [Environments](https://github.com/radimklaska/active-drupal/wiki/Environments), [Deployments](https://github.com/radimklaska/active-drupal/wiki/Deployments)
