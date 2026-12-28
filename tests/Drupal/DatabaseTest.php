@@ -105,6 +105,33 @@ final class DatabaseTest extends TestCase
         self::assertSame(1, (int) $this->database->connect($this->db)->query('SELECT COUNT(*) FROM sessions')->fetchColumn());
     }
 
+    public function testFingerprintSeesUpdatesAndConfigurationOnly(): void
+    {
+        foreach ([
+            'CREATE TABLE config (collection VARCHAR(128), name VARCHAR(255), data LONGBLOB, PRIMARY KEY (collection, name))',
+            'CREATE TABLE key_value (collection VARCHAR(128), name VARCHAR(128), value LONGBLOB, PRIMARY KEY (collection, name))',
+            "INSERT INTO config VALUES ('', 'system.site', 'a')",
+            "INSERT INTO key_value VALUES ('system.schema', 'node', 'i:1;'), ('post_update', 'existing_updates', 'a'), ('deploy_hook', 'existing_updates', 'a'), ('state', 'system.cron_last', 'i:1;')",
+        ] as $statement) {
+            $this->database->execute($this->db, $statement);
+        }
+        $before = $this->database->fingerprint($this->db);
+        $this->database->execute($this->db, "UPDATE key_value SET value = 'i:2;' WHERE collection = 'state'");
+        self::assertSame($before, $this->database->fingerprint($this->db));
+
+        foreach (['system.schema', 'post_update', 'deploy_hook'] as $collection) {
+            $this->database->execute($this->db, "UPDATE key_value SET value = 'b' WHERE collection = '$collection'");
+            $after = $this->database->fingerprint($this->db);
+            self::assertNotSame($before['updates'], $after['updates'], $collection);
+            self::assertSame($before['configuration'], $after['configuration']);
+            $before = $after;
+        }
+        $this->database->execute($this->db, "UPDATE config SET data = 'b'");
+        $after = $this->database->fingerprint($this->db);
+        self::assertSame($before['updates'], $after['updates']);
+        self::assertNotSame($before['configuration'], $after['configuration']);
+    }
+
     public function testFailuresAreReported(): void
     {
         $this->expectException(\RuntimeException::class);

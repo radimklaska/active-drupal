@@ -291,6 +291,21 @@ final class ProjectConfig
     }
 
     /**
+     * Whether what goes live in production gets a version on GitHub, and the first number of it.
+     *
+     * @return array{enabled: bool, major: int}
+     */
+    public function releases(): array
+    {
+        $enabled = $this->get('releases.enabled', true);
+        if (!is_bool($enabled)) {
+            throw new ConfigException('"releases.enabled" must be true or false.');
+        }
+
+        return ['enabled' => $enabled, 'major' => $this->int('releases.major', 1, 0, 100000)];
+    }
+
+    /**
      * Whether a development environment gets a fresh sanitized copy of production before each deploy.
      */
     public function refreshBeforeDeploy(string $env): bool

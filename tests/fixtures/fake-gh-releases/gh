@@ -1,0 +1,69 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * Stands in for "gh api" with the calls runner-release.sh makes. The file FAKE_GH_STORE holds
+ * {"history": [commits, oldest first], "tags": {name: commit}, "releases": {tag: release}}.
+ */
+
+declare(strict_types=1);
+
+$file = (string) getenv('FAKE_GH_STORE');
+$store = json_decode((string) file_get_contents($file), true);
+$arguments = array_slice($argv, 2);
+$path = '';
+$fields = [];
+$jq = '.';
+while ($arguments !== []) {
+    $argument = array_shift($arguments);
+    switch ($argument) {
+        case '--jq': $jq = array_shift($arguments); break;
+        case '--input': array_shift($arguments); $fields = json_decode((string) stream_get_contents(STDIN), true); break;
+        case '-f': [$key, $value] = explode('=', (string) array_shift($arguments), 2); $fields[$key] = $value; break;
+        default: $path = $argument;
+    }
+}
+$refuse = static function (string $message, int $code): never {
+    fwrite(STDERR, "gh: $message (HTTP $code)\n");
+    exit(1);
+};
+parse_str((string) parse_url($path, PHP_URL_QUERY), $query);
+$path = preg_replace('~^repos/example/site/~', '', explode('?', $path)[0]);
+if (getenv('FAKE_GH_FORBIDDEN') && $fields !== []) {
+    $refuse('Resource not accessible by integration', 403);
+}
+if (getenv('FAKE_GH_BROKEN') === $path) {
+    $refuse('Server Error', 502);
+}
+if ($path === 'tags') {
+    $answer = array_map(static fn (string $name): array => ['name' => $name], array_slice(array_keys($store['tags']), ((int) $query['page'] - 1) * 100, 100));
+} elseif (preg_match('~^compare/(.+)\.\.\.([0-9a-f]{40})$~', $path, $matches) === 1) {
+    $order = array_search($matches[2], $store['history'], true) <=> array_search($store['tags'][$matches[1]], $store['history'], true);
+    $answer = ['status' => ['behind', 'identical', 'ahead'][$order + 1]];
+} elseif ($path === 'git/refs') {
+    $name = substr($fields['ref'], strlen('refs/tags/'));
+    if (isset($store['race'])) {
+        // Another deploy, of the commit before this one, is faster.
+        $store['tags'][$name] = $store['race'];
+        unset($store['race']);
+        file_put_contents($file, json_encode($store));
+    }
+    if (isset($store['tags'][$name])) {
+        $refuse('Reference already exists', 422);
+    }
+    $store['tags'][$name] = $fields['sha'];
+    $answer = [];
+} elseif (preg_match('~^releases/tags/(.+)$~', $path, $matches) === 1) {
+    $answer = $store['releases'][$matches[1]] ?? $refuse('Not Found', 404);
+} elseif ($path === 'releases/generate-notes') {
+    $answer = ['body' => 'Changes since ' . ($fields['previous_tag_name'] ?? 'the beginning')];
+} elseif ($path === 'releases') {
+    $answer = $store['releases'][$fields['tag_name']] = $fields + ['html_url' => 'https://github.com/example/site/releases/tag/' . $fields['tag_name']];
+} else {
+    $refuse('Not Found', 404);
+}
+file_put_contents($file, json_encode($store));
+$process = proc_open(['jq', '-r', $jq], [['pipe', 'r'], STDOUT, STDERR], $pipes);
+fwrite($pipes[0], (string) json_encode($answer));
+fclose($pipes[0]);
+exit(proc_close($process));

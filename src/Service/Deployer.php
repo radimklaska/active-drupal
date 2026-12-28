@@ -76,6 +76,8 @@ final class Deployer
             $previous = $releases->current($env);
             $state = $context->state($env);
             $snapshot = null;
+            $before = null;
+            $changes = null;
 
             if ($database->hasDrupal($db)) {
                 $mode = 'update';
@@ -101,6 +103,9 @@ final class Deployer
             // A new environment is built completely before its address points at it: a site with an
             // empty database would offer Drupal's installer to whoever finds the address first.
             $activated = false;
+            if ($mode === 'update') {
+                $before = $this->fingerprint($database, $db);
+            }
             try {
                 if ($mode === 'install') {
                     $this->install($config, $environment, $releaseDir, $envFile);
@@ -115,6 +120,13 @@ final class Deployer
                 if ($mode === 'update') {
                     $context->step('Running database updates and importing configuration (drush deploy)');
                     $drush->mustRun($releaseDir, $envFile, $environment->url(), ['deploy', '--yes']);
+                    $after = $this->fingerprint($database, $db);
+                    if ($before !== null && $after !== null) {
+                        $changes = [
+                            'updates' => $before['updates'] !== $after['updates'],
+                            'configuration' => $before['configuration'] !== $after['configuration'],
+                        ];
+                    }
                 }
                 $this->smoke($config, $environment, $data, $release);
             } catch (\Throwable $e) {
@@ -139,7 +151,7 @@ final class Deployer
                 );
             }
 
-            $state->addDeployment(['release' => $release, 'result' => 'ok', 'mode' => $mode, 'previous' => $previous] + $this->releaseInfo($releaseDir))
+            $state->addDeployment(['release' => $release, 'result' => 'ok', 'mode' => $mode, 'previous' => $previous, 'changes' => $changes] + $this->releaseInfo($releaseDir))
                 ->set('last_activity', \ActiveDrupal\Host\State::now())
                 ->save();
             $removed = $releases->prune($env, $config->int('deploy.keep_releases', 3, 1, 20), [$previous]);
@@ -214,6 +226,24 @@ final class Deployer
             return $target;
         } finally {
             $lock->release();
+        }
+    }
+
+    /**
+     * Only for the record, so a deploy never fails because of it.
+     *
+     * @param array<string, mixed> $db
+     *
+     * @return array{updates: string, configuration: string}|null
+     */
+    private function fingerprint(\ActiveDrupal\Drupal\Database $database, array $db): ?array
+    {
+        try {
+            return $database->fingerprint($db);
+        } catch (\Throwable $e) {
+            $this->context->warn('Could not tell what the deploy changes in the database: ' . $this->firstLine($e->getMessage()));
+
+            return null;
         }
     }
 

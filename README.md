@@ -157,6 +157,10 @@ Whoever has the address of a webhook can post to its channel, so treat it like a
 - To hear about failed checks too, add `Checks` to the list in `.github/workflows/notifications.yml`.
 - A project that was set up earlier gets the file by running `init` again.
 
+## Versions of production
+
+Each deploy that goes live in production gets a tag such as `v1.4.2` and a release on GitHub with generated notes. The second number goes up when taking the release back involves the database (update hooks or changed configuration), the third when it is code only. The first is yours to raise, with `releases.major` in `active-drupal.yml`. The [wiki](https://github.com/radimklaska/active-drupal/wiki/Deployments) has the details, also for a project that was set up earlier.
+
 ## What is deployed where
 
 The *Deployments* page of your project's repository (`https://github.com/<owner>/<repository>/deployments`) lists the active environments: production, dev and every open preview, each with the commit, the time and a link to the site. The deploy workflows record a deployment when a release goes live, also after a rollback, and mark it inactive when a newer one replaces it or the preview is removed. The daily watchdog compares the page with the host and corrects it.

@@ -40,6 +40,10 @@ switch ($command) {
 
     case 'deploy':
         $database['log'][] = 'deployed ' . basename($release);
+        // What a test wants this deploy to change: "updates", "configuration".
+        foreach (is_file($release . '/.fake-changes') ? file($release . '/.fake-changes', FILE_IGNORE_NEW_LINES) : [] as $changed) {
+            $database[$changed] = basename($release);
+        }
         break;
 
     case 'sql:sanitize':

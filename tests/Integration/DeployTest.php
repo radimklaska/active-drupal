@@ -104,6 +104,27 @@ final class DeployTest extends TestCase
         self::assertSame('pw-demo_dev', $db['password']);
     }
 
+    public function testStatusTellsWhatTheLastDeployChangedInTheDatabase(): void
+    {
+        $sandbox = $this->sandbox();
+        $expected = [
+            [null, null],
+            ['', ['updates' => false, 'configuration' => false]],
+            ['updates', ['updates' => true, 'configuration' => false]],
+            ["updates\nconfiguration", ['updates' => true, 'configuration' => true]],
+        ];
+        foreach ($expected as [$changes, $reported]) {
+            $release = $sandbox->upload('prod');
+            $directory = $sandbox->layout->releaseDir('prod', $release);
+            file_put_contents($directory . '/.fake-changes', (string) $changes);
+            self::assertSame(0, $sandbox->deploy('prod', $release), $sandbox->lastOutput);
+            self::assertSame(0, $sandbox->run($directory, ['command' => 'status', '--json' => true]), $sandbox->lastOutput);
+            $rows = array_column(json_decode($sandbox->lastOutput, true)['environments'], null, 'name');
+            self::assertSame($release, $rows['prod']['release']);
+            self::assertSame($reported, $rows['prod']['changes']);
+        }
+    }
+
     public function testFailingUpdateRollsBackCodeAndDatabase(): void
     {
         $sandbox = $this->sandbox();

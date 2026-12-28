@@ -79,6 +79,13 @@ deploy:
     status: 200
     # contains: 'Some text that is always on the page'
 
+# Each deploy of production gets a version tag and a release on GitHub. The second
+# number goes up when taking the release back involves the database, the third when
+# it is code only. The first one is yours: raise it here for the next release.
+releases:
+  enabled: true
+  major: 1
+
 # Daily updates of Drupal core, modules and all other Composer packages
 # (.github/workflows/updates.yml). With auto_merge they stay inactive until the
 # project has Playwright tests of its own in tests/playwright/specs, next to

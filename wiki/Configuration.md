@@ -99,6 +99,15 @@ Always left out: `.git`, `.github`, `.ddev`, editor directories, `node_modules`,
 
 Entries of `deploy.install.post` must start with `drush`. They run in the new release, with the project root as the working directory.
 
+## `releases`
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `releases.enabled` | `true` | Each deploy of production gets a version tag and a release on GitHub. |
+| `releases.major` | `1` | The first number of the version. Raise it, and the next release becomes for example `v2.0.0`. A number lower than that of the newest version has no effect. |
+
+See "Versions" in [[Deployments]].
+
 ## `backup`
 
 | Setting | Default | Meaning |
