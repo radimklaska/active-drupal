@@ -1,6 +1,6 @@
 active-drupal runs Drupal on low-cost shared hosting the way a managed platform does. Every change travels through Git, each environment is rebuilt from a release, and backups and safe copies of the data are part of the routine.
 
-It was built for [Active24](https://www.active24.cz/) shared hosting with SSH access. Everything that is specific to that provider sits in one adapter, so other hosts with SSH can be used too.
+It was built for [Active24](https://www.active24.cz/?ref=NT4vHVwwRw) shared hosting with SSH access. Everything that is specific to that provider sits in one adapter, so other hosts with SSH can be used too.
 
 ## What you get
 

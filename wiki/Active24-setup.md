@@ -1,4 +1,4 @@
-This page prepares an [Active24](https://www.active24.cz/) hosting account for a project. You do it once per account. The panel is at `admin.active24.cz`; names of menu items may differ slightly with the language of the panel.
+This page prepares an [Active24](https://www.active24.cz/?ref=NT4vHVwwRw) hosting account for a project. You do it once per account. The panel is at `admin.active24.cz`; names of menu items may differ slightly with the language of the panel.
 
 ## What to order
 
