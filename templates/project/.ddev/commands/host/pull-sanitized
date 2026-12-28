@@ -35,5 +35,5 @@ trap 'rm -f "$dump"' EXIT
 echo "Fetching the sanitized copy from $ACTIVE_DRUPAL_SSH_HOST ..."
 ssh -p "${ACTIVE_DRUPAL_SSH_PORT:-22}" "$ACTIVE_DRUPAL_SSH_USER@$ACTIVE_DRUPAL_SSH_HOST" "cat $root/shared/sanitized/latest.sql.gz" > "$dump"
 ddev import-db --file="$dump"
-ddev drush deploy --yes
-echo "Done. Log in with: ddev drush user:login"
+ddev exec vendor/bin/active-drupal drush:local -- deploy
+echo "Done. Log in with: ddev exec vendor/bin/active-drupal drush:local -- user:login"

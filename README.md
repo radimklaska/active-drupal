@@ -29,7 +29,7 @@ A project gets one configuration file, `active-drupal.yml`, and five short workf
 
 ## Requirements
 
-- A Composer-based Drupal 11 project with Drush, in a GitHub repository
+- A Composer-based Drupal 11 project with Drush 13 or 15, in a GitHub repository. Drush 15 runs as `dr`; everywhere in the toolkit you keep writing Drush 13 commands, such as `drush deploy`, and they are translated.
 - Hosting with SSH access, `rsync`, PHP 8.3 or newer on the command line, MariaDB or MySQL, and a crontab
 - A domain whose subdomains can point at the hosting, with a certificate that covers them
 
