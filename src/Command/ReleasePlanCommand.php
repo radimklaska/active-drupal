@@ -119,6 +119,7 @@ final class ReleasePlanCommand extends BaseCommand
             'visual' => $config->visual(),
             'previews' => ['enabled' => $config->previewsEnabled, 'max' => $config->previewsMax, 'ttl_days' => $config->previewsTtlDays],
             'backup' => ['enabled' => (bool) $config->get('backup.enabled', true), 'max_age_hours' => $config->int('backup.max_age_hours', 36, 1, 10000)],
+            'releases' => $config->releases(),
             'updates' => $config->updates(),
             'update_flow' => $config->updateFlow(),
             'install' => ['arguments' => $config->installArguments(), 'post' => $config->installPostSteps()],

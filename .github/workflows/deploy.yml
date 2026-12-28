@@ -77,7 +77,7 @@ on:
         description: Id of the release that went live.
         value: ${{ jobs.deploy.outputs.release }}
 
-# No permissions here: they would also limit the job "record", see there.
+# No permissions here: they would also limit the jobs "record" and "version", see there.
 jobs:
   build:
     name: Build
@@ -155,6 +155,7 @@ jobs:
       url: ${{ steps.deploy.outputs.url }}
       release: ${{ steps.deploy.outputs.release }}
       live: ${{ steps.deploy.outputs.live }}
+      versioned: ${{ steps.deploy.outputs.versioned }}
     steps:
       - name: Get the deploy scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -315,3 +316,28 @@ jobs:
           LIVE: ${{ needs.deploy.outputs.live }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: toolkit/scripts/runner-record.sh
+
+  # What went live in production gets a version: a tag and a release on GitHub. This
+  # job has the permissions of the calling job, which has to grant "contents: write"
+  # for it. Without that it only says so. It holds no secret of the host.
+  version:
+    name: Tag the release
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.outputs.versioned != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: radimklaska/active-drupal
+          ref: ${{ inputs.toolkit-ref }}
+          path: toolkit
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Tag it and write the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSIONED: ${{ needs.deploy.outputs.versioned }}
+        run: toolkit/scripts/runner-release.sh

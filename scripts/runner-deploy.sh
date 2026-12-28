@@ -204,6 +204,15 @@ output release "$PLAN_RELEASE"
 output environment "$PLAN_ENV"
 output live "$(jq -cn --arg name "$PLAN_ENV" --arg type "$PLAN_TYPE" --arg url "$PLAN_URL" --arg release "$PLAN_RELEASE" \
   '{complete: false, environments: [{name: $name, type: $type, url: $url, release: $release}]}')"
+# What runner-release.sh needs to give this release a version. The host knows whether the deploy
+# changed the database; without an answer (null) the release counts as one that did.
+if [ "$PLAN_TYPE" = production ] && [ "$(jq -r '.releases.enabled != false' "$plan_file")" = true ]; then
+  changes="$(remote "${cli[@]}" status --json </dev/null | jq -c --arg name "$PLAN_ENV" --arg release "$PLAN_RELEASE" \
+    '[.environments[] | select(.name == $name and .release == $release) | .changes][0]')" || changes=""
+  output versioned "$(jq -cn --arg commit "$PLAN_COMMIT" --arg release "$PLAN_RELEASE" --arg url "$PLAN_URL" \
+    --argjson major "$(jq '.releases.major // 1' "$plan_file")" --argjson changes "${changes:-null}" \
+    '{commit: $commit, release: $release, url: $url, major: $major, changes: $changes}')"
+fi
 summary "### Deployed to \`$PLAN_ENV\`"
 summary ""
 summary "| | |"

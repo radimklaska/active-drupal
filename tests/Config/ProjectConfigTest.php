@@ -274,6 +274,14 @@ final class ProjectConfigTest extends TestCase
         yield 'one branch for two' => [['prod' => ['branch' => 'main'], 'dev' => ['branch' => 'main']]];
     }
 
+    public function testReleasesAreOnFromVersionOne(): void
+    {
+        self::assertSame(['enabled' => true, 'major' => 1], ProjectConfig::fromArray(self::minimal())->releases());
+        self::assertSame(['enabled' => false, 'major' => 3], ProjectConfig::fromArray(self::minimal() + ['releases' => ['enabled' => false, 'major' => 3]])->releases());
+        $this->expectException(ConfigException::class);
+        ProjectConfig::fromArray(self::minimal() + ['releases' => ['major' => '2.1']])->releases();
+    }
+
     /**
      * @param array<string, mixed> $updates
      */

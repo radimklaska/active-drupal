@@ -93,6 +93,26 @@ class Database
     }
 
     /**
+     * What a deploy may change in the database and older code would trip over: which update,
+     * post-update and deploy hooks have run, and the active configuration. Two equal values
+     * mean that nothing of the kind has changed in between.
+     *
+     * @param array<string, mixed> $db
+     *
+     * @return array{updates: string, configuration: string}
+     */
+    public function fingerprint(array $db): array
+    {
+        $pdo = $this->connect($db);
+        $hash = static fn (string $query): string => hash('sha256', serialize($pdo->query($query)->fetchAll(\PDO::FETCH_NUM)));
+
+        return [
+            'updates' => $hash("SELECT collection, name, value FROM key_value WHERE collection IN ('system.schema', 'post_update', 'deploy_hook') ORDER BY collection, name"),
+            'configuration' => $hash('SELECT collection, name, data FROM config ORDER BY collection, name'),
+        ];
+    }
+
+    /**
      * @param array<string, mixed> $db
      */
     public function dropAllTables(array $db): int

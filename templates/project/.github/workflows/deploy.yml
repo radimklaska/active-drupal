@@ -24,7 +24,8 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     uses: radimklaska/active-drupal/.github/workflows/deploy.yml@main
     permissions:
-      contents: read
+      # For the version tag and the release on GitHub.
+      contents: write
       # For the overview of the environments on the Deployments page.
       deployments: write
     with:

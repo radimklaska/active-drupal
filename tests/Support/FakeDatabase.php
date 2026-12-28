@@ -48,6 +48,13 @@ final class FakeDatabase extends Database
         return $this->content($db)['tables'];
     }
 
+    public function fingerprint(array $db): array
+    {
+        $content = $this->content($db);
+
+        return ['updates' => $content['updates'] ?? '', 'configuration' => $content['configuration'] ?? ''];
+    }
+
     public function dropAllTables(array $db): int
     {
         $count = count($this->tables($db));

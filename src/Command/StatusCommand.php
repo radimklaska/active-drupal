@@ -77,6 +77,8 @@ final class StatusCommand extends BaseCommand
                 'deployed_at' => is_array($last) ? ($last['at'] ?? null) : null,
                 'result' => is_array($last) ? ($last['result'] ?? null) : null,
                 'commit' => is_array($last) ? ($last['commit'] ?? null) : null,
+                // What the last deploy changed in the database; null when that is not known.
+                'changes' => is_array($last) ? ($last['changes'] ?? null) : null,
                 'last_activity' => $state->get('last_activity'),
                 'last_backup_at' => is_array($backup) ? ($backup['at'] ?? null) : null,
                 'last_backup_offsite' => is_array($backup) ? (bool) ($backup['offsite'] ?? false) : null,

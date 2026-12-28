@@ -17,11 +17,28 @@ A deploy refuses a commit that is not on the branch of the environment.
 - **Everyday work:** open pull requests against `dev`.
 - **A release** is a pull request from `dev` to `main`. Merging it deploys production. Use a merge commit, not squash or rebase: otherwise the two branches lose their common history and the next release has conflicts.
 - **A hotfix** starts from `main` and is merged into `main`. Bring it into `dev` afterwards. The automatic updates do both by themselves.
-- **What went live, and when:** `git log --first-parent main`.
+- **What went live, and when:** the *Releases* page of the repository, or `git log --first-parent main`.
 
 `init` can protect both branches on GitHub; see "Branches" in the [README](https://github.com/radimklaska/active-drupal#branches). It also explains how to change a project that was set up before this existed.
 
 The steps of a deploy are listed in [[How it works]].
+
+## Versions
+
+Each deploy that goes live in production gets a version: a tag such as `v1.4.2` and a release on GitHub, with notes made from the merged pull requests. Automatic updates get one too. The version tells how hard the release is to take back:
+
+| Number | Goes up when | To take the release back |
+|---|---|---|
+| Major, **1**.4.2 | you raise `releases.major` in `active-drupal.yml` | |
+| Minor, 1.**4**.2 | the deploy ran update, post-update or deploy hooks, or changed configuration | the database is involved: usually `rollback-with-database` |
+| Patch, 1.4.**2** | everything else, code only | `rollback` is enough |
+
+- The host compares the database right before and right after `drush deploy`, so the number follows what really happened and not what the files suggest. Configuration counts because Drupal keeps the active configuration in the database, where a rollback of the code leaves it as it is.
+- The first version is `v1.0.0`. Versions continue from the highest tag of the form `v1.2.3`.
+- Deploying the same commit again makes no new version, and neither does a rollback. The *Deployments* page shows what is live at the moment.
+- When it is not known what a deploy changed, it counts as a change of the database. That is so for the first deploy of an environment and when the project still has an older active-drupal in its `composer.lock`.
+
+The job that calls the deploy workflow for production has to grant `contents: write`. In a project that was set up earlier, change that in `.github/workflows/deploy.yml`. Without it deploys work as before and get no version; automatic updates have the permission already. `releases.enabled: false` turns versions off.
 
 ## Reading a run
 
