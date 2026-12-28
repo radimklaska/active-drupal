@@ -519,7 +519,8 @@ jobs:
           FAIL: ${{ inputs.fail-on-advisories }}
         run: |
           set -euo pipefail
-          if ! ddev composer audit --locked --no-dev; then
+          # Not "ddev composer": it hides the output of a command that fails.
+          if ! ddev exec --raw -- composer audit --locked --no-dev; then
             if [ "$FAIL" = true ]; then exit 1; fi
             echo "::warning::Some dependencies have known vulnerabilities or are abandoned, see the log of this step."
           fi
