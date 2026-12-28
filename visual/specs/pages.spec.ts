@@ -24,25 +24,29 @@ async function open(page: Page, path: string): Promise<Response | null> {
   return response;
 }
 
-/** Uploaded files that a copy of the site does not have come from production. */
-async function borrowFiles(page: Page): Promise<void> {
+/** Uploaded images that a copy of the site does not have come from production. */
+async function borrowImages(page: Page): Promise<void> {
   const production = plan.production_url;
   if (!production || address === production) {
     return;
   }
   const origin = new URL(address).origin;
   await page.route((url) => url.origin === origin && /^\/sites\/[^/]+\/files\//.test(url.pathname), async (route) => {
+    // The site makes its style sheets and scripts itself.
+    if (route.request().resourceType() !== 'image') {
+      return route.continue();
+    }
     const own = await route.fetch().catch(() => null);
-    if (own !== null && own.ok()) {
-      return route.fulfill({ response: own });
+    if (own === null || own.ok()) {
+      return route.continue();
     }
     const { pathname, search } = new URL(route.request().url());
     // A request of its own, not the page's: that one can carry the password of the environment.
     const borrowed = await page.context().request.get(production + pathname + search).catch(() => null);
-    if (borrowed !== null && borrowed.ok()) {
-      return route.fulfill({ response: borrowed });
+    if (borrowed === null || !borrowed.ok()) {
+      return route.continue();
     }
-    return own !== null ? route.fulfill({ response: own }) : route.abort();
+    return route.fulfill({ contentType: borrowed.headers()['content-type'], body: await borrowed.body() });
   });
 }
 
@@ -73,7 +77,7 @@ for (const [position, path] of plan.visual.paths.entries()) {
     test.skip(!takingPictures && !existsSync(testInfo.snapshotPath(picture, { kind: 'screenshot' })),
       'There is no earlier picture of this page, for example because it is new.');
 
-    await borrowFiles(page);
+    await borrowImages(page);
     const status = (await open(page, path))?.status() ?? 0;
     test.skip(takingPictures && status !== 200, `The page answers with ${status || 'nothing'}, so there is no picture of it.`);
     expect(status, 'The page was there before.').toBe(200);
