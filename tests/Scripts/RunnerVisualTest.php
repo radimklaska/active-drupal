@@ -42,6 +42,19 @@ final class RunnerVisualTest extends TestCase
                 http_response_code(404);
                 return;
             }
+            // As shared hosting does: the first request for a style sheet is turned away.
+            if (str_starts_with($path, '/style.css')) {
+                $seen = __DIR__ . '/seen-' . getenv('VERSION');
+                if (!is_file($seen)) {
+                    touch($seen);
+                    http_response_code(429);
+                    return;
+                }
+                header('Content-Type: text/css');
+                echo 'h1 { font-size: 90px; }';
+                return;
+            }
+            echo '<link rel="stylesheet" href="/style.css">';
             $color = $after && $path === '/changed' ? 'red' : 'blue';
             echo "<h1 style='color: $color'>$path</h1><p class='release'>", str_repeat('release<br>', $after ? 3 : 1), '</p><div style="height: 2000px"></div>';
             PHP);
@@ -87,6 +100,7 @@ final class RunnerVisualTest extends TestCase
         ], null, 120);
         $take->run();
         self::assertSame(0, $take->getExitCode(), $take->getOutput() . $take->getErrorOutput());
+        self::assertStringContainsString('/ is not complete (429 /style.css), trying again', $take->getOutput());
         self::assertStringNotContainsString('not-for-reports', (string) file_get_contents($output . '/result.json'));
 
         file_put_contents($file, json_encode($plan));

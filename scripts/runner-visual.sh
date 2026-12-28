@@ -70,7 +70,7 @@ skipped="$(jq '.stats.skipped' "$results")"
 
 if [ "$mode" = take ]; then
   [ "$status" = 0 ] || die "The pictures could not be taken."
-  log "$same pictures taken, $skipped left out because the page did not answer with 200."
+  log "$same pictures taken, $skipped left out because the page did not answer with 200 or was not complete."
   output pictures "$same"
   exit 0
 fi

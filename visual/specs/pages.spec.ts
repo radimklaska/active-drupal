@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { expect, test, type Page, type Response } from '@playwright/test';
+import { expect, test, type Page, type Request, type Response } from '@playwright/test';
 import { address, plan, signIn } from '../plan.ts';
 
 // Not in playwright.config.ts: Playwright copies the configuration into its results.
@@ -11,17 +11,53 @@ function pictureName(path: string, position: number): string {
   return `${position + 1}-${words || 'home'}.png`;
 }
 
-/** Right after a deploy the first request can be slow or fail. */
-async function open(page: Page, path: string): Promise<Response | null> {
-  let response: Response | null = null;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    response = await page.goto(path, { waitUntil: 'load', timeout: 25_000 }).catch(() => null);
-    if (response !== null && response.status() < 500) {
+interface Visit {
+  status: number;
+  /** What the page needed and the server did not deliver. */
+  missing: string[];
+}
+
+/** An answer that can be another one in a moment: too many requests, or a server that is busy. */
+function passing(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+/**
+ * Opens a page together with its style sheets, scripts and images. Shared
+ * hosting turns requests away when many arrive at once, and a page without its
+ * style sheets looks like nothing visitors see. So wait and try again.
+ */
+async function open(page: Page, path: string): Promise<Visit> {
+  const origin = new URL(address).origin;
+  let visit: Visit = { status: 0, missing: [] };
+  for (const pause of [3_000, 8_000, 15_000, 0]) {
+    const missing: string[] = [];
+    // A style sheet that answers with an error counts as failed as well. Its status decides.
+    const withAnswer = new Set<Request>();
+    const answered = (response: Response) => {
+      withAnswer.add(response.request());
+      if (passing(response.status()) && new URL(response.url()).origin === origin) {
+        missing.push(`${response.status()} ${new URL(response.url()).pathname}`);
+      }
+    };
+    const failed = (request: Request) => {
+      if (!withAnswer.has(request) && new URL(request.url()).origin === origin) {
+        missing.push(`${request.failure()?.errorText ?? 'no answer'} ${new URL(request.url()).pathname}`);
+      }
+    };
+    page.on('response', answered);
+    page.on('requestfailed', failed);
+    const response = await page.goto(path, { waitUntil: 'load', timeout: 25_000 }).catch(() => null);
+    page.off('response', answered);
+    page.off('requestfailed', failed);
+    visit = { status: response?.status() ?? 0, missing };
+    if (visit.status !== 0 && missing.length === 0) {
       break;
     }
-    await page.waitForTimeout(2_000);
+    console.log(`${path} is not complete (${missing.slice(0, 3).join(', ') || 'no answer'})${pause ? ', trying again' : ''}.`);
+    await page.waitForTimeout(pause);
   }
-  return response;
+  return visit;
 }
 
 /** Uploaded images that a copy of the site does not have come from production. */
@@ -78,9 +114,11 @@ for (const [position, path] of plan.visual.paths.entries()) {
       'There is no earlier picture of this page, for example because it is new.');
 
     await borrowImages(page);
-    const status = (await open(page, path))?.status() ?? 0;
+    const { status, missing } = await open(page, path);
     test.skip(takingPictures && status !== 200, `The page answers with ${status || 'nothing'}, so there is no picture of it.`);
+    test.skip(takingPictures && missing.length > 0, 'The page is not complete, so there is no picture of it.');
     expect(status, 'The page was there before.').toBe(200);
+    expect(missing, 'The page is complete.').toEqual([]);
 
     await settle(page);
     await expect(page).toHaveScreenshot(picture, { fullPage: true });

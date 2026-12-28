@@ -18,9 +18,9 @@ export default defineConfig({
   outputDir: `${output}/results`,
   snapshotPathTemplate: `${pictures}/{projectName}/{arg}{ext}`,
   forbidOnly: true,
-  fullyParallel: true,
-  workers: 2,
-  timeout: 90_000,
+  // One page after the other: shared hosting turns requests away when many arrive at once.
+  workers: 1,
+  timeout: 180_000,
   reporter: [
     ['list'],
     ['json', { outputFile: `${output}/result.json` }],
