@@ -93,6 +93,8 @@ final class InitCommand extends BaseCommand
         $output->writeln('  2. Allow the scaffold change in composer.json: add "radimklaska/active-drupal" to');
         $output->writeln('     extra.drupal-scaffold.allowed-packages, then run "composer install".');
         $output->writeln('  3. Commit settings.php and the exported configuration, add the repository secrets and push.');
+        $output->writeln('  4. Add Playwright tests of your own to <info>tests/playwright/specs</info>. Automatic updates stay');
+        $output->writeln('     inactive until there are some; starter.spec.ts does not count.');
         $output->writeln('See https://github.com/radimklaska/active-drupal/wiki/Getting-started');
 
         return self::SUCCESS;

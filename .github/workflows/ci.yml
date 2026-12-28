@@ -35,6 +35,10 @@ on:
         description: Directory of the Playwright tests, with their own package.json and package-lock.json.
         type: string
         default: 'tests/playwright'
+      require-own-tests:
+        description: Fail unless at least one browser test other than those in starter.spec.ts ran and passed.
+        type: boolean
+        default: false
       lint-paths:
         description: Space-separated directories with the project's own PHP code.
         type: string
@@ -181,6 +185,8 @@ jobs:
         env:
           BASE_URL: http://127.0.0.1:8080
           PHP_CLI_SERVER_WORKERS: '4'
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/browser-tests.json
+          PLAYWRIGHT_HTML_OPEN: never
           TESTS: ${{ inputs.browser-tests-directory }}
         run: |
           set -euo pipefail
@@ -195,7 +201,21 @@ jobs:
           DRUPAL_ADMIN_USER=admin DRUPAL_ADMIN_PASSWORD="$(cat "$RUNNER_TEMP/admin-password")"
           export DRUPAL_ADMIN_USER DRUPAL_ADMIN_PASSWORD
           cd "$TESTS"
-          npx playwright test
+          npx playwright test --reporter=github,list,html,json
+
+      - name: Check that the project's own browser tests ran
+        if: ${{ inputs.require-own-tests }}
+        run: |
+          set -euo pipefail
+          # Skipped tests and the starter test say nothing about the site.
+          passed="$(jq '[.. | objects | .specs? // empty | .[]
+            | select(.file | test("(^|/)starter\\.spec\\.ts$") | not)
+            | select(any(.tests[]; .status == "expected" or .status == "flaky"))] | length' "$RUNNER_TEMP/browser-tests.json")"
+          echo "$passed browser tests of the project passed."
+          if [ "$passed" -eq 0 ]; then
+            echo "::error::None of the project's own Playwright tests ran, so nothing vouches for this change. starter.spec.ts and skipped tests do not count."
+            exit 1
+          fi
 
       - name: Keep the report of failed browser tests
         if: ${{ failure() && inputs.browser-tests }}

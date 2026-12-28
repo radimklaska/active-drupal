@@ -67,7 +67,6 @@ jobs:
     permissions:
       contents: read
     outputs:
-      enabled: ${{ steps.settings.outputs.enabled }}
       auto-merge: ${{ steps.settings.outputs.auto-merge }}
       deploy: ${{ steps.settings.outputs.deploy }}
       browser-tests: ${{ steps.settings.outputs.browser-tests }}
@@ -120,23 +119,32 @@ jobs:
           auto_merge="$(jq -r '.updates.auto_merge' "$RUNNER_TEMP/plan.json")"
           browser_tests=false
           if [ -f tests/playwright/package-lock.json ]; then browser_tests=true; fi
-          if [ "$enabled" = true ] && [ "$auto_merge" = true ] && [ "$browser_tests" = false ]; then
-            echo "::error::updates.auto_merge needs Playwright tests in tests/playwright. Add them, or set auto_merge to false."
-            exit 1
+          # The starter test that "init" adds knows nothing about the site, so it does not count.
+          own_tests=''
+          if [ "$browser_tests" = true ]; then
+            own_tests="$(find tests/playwright -name node_modules -prune -o -type f \
+              \( -name '*.spec.*' -o -name '*.test.*' \) ! -name 'starter.spec.ts' -size +0 -print)"
+          fi
+          active="$enabled"
+          reason='Updates are turned off in active-drupal.yml.'
+          if [ "$enabled" = true ] && [ "$auto_merge" = true ] && [ -z "$own_tests" ]; then
+            active=false
+            reason='Automatic updates are inactive: this project has no Playwright tests of its own yet. Add some to tests/playwright/specs, next to starter.spec.ts, which does not count. Or set updates.auto_merge to false in active-drupal.yml to get pull requests that you merge yourself.'
+            echo "::warning title=Automatic updates are inactive::$reason"
           fi
           {
-            echo "enabled=$enabled"
+            echo "active=$active"
             echo "auto-merge=$auto_merge"
             echo "deploy=$(jq -c '.updates.deploy' "$RUNNER_TEMP/plan.json")"
             echo "browser-tests=$browser_tests"
             echo "base=$(git rev-parse HEAD)"
           } >> "$GITHUB_OUTPUT"
-          if [ "$enabled" != true ]; then
-            echo "Updates are turned off in active-drupal.yml." | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$active" != true ]; then
+            echo "$reason" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Install the site as it is now
-        if: ${{ steps.settings.outputs.enabled == 'true' }}
+        if: ${{ steps.settings.outputs.active == 'true' }}
         run: |
           set -euo pipefail
           composer install --prefer-dist --no-interaction --no-progress
@@ -149,7 +157,7 @@ jobs:
 
       - name: Update the packages
         id: update
-        if: ${{ steps.settings.outputs.enabled == 'true' }}
+        if: ${{ steps.settings.outputs.active == 'true' }}
         run: |
           set -euo pipefail
           # Ids of the advisories that apply to composer.lock. The exit code only says that there are some.
@@ -313,6 +321,7 @@ jobs:
       ref: ${{ needs.pull-request.outputs.commit }}
       php-version: ${{ inputs.php-version }}
       browser-tests: ${{ needs.prepare.outputs.browser-tests == 'true' }}
+      require-own-tests: ${{ needs.prepare.outputs.auto-merge == 'true' }}
       # The first job made sure that the updates add none.
       fail-on-advisories: false
 

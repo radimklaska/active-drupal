@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
 
-// A start. Updates are merged and deployed when these tests pass, so add a test
-// for everything visitors and editors of this site must be able to do.
+// These tests fit any Drupal site and say little about yours. Automatic updates
+// therefore stay inactive while this file is the only one: put tests for what
+// visitors and editors of your site must be able to do in files next to it.
+// Tests added to this file do not count.
 
 test('the front page works', async ({ page }) => {
   const errors: string[] = [];

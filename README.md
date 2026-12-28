@@ -9,7 +9,7 @@ Git-driven Drupal environments on low-cost SSH hosting: atomic releases, a previ
 - **Production, dev and preview environments** from one hosting account, driven by Git: `main` deploys to dev, production is promoted by hand, every pull request gets its own preview.
 - **Atomic releases**: the site is built on a GitHub Actions runner with Composer, uploaded as a new release, and switched live with one link change. A failed deploy rolls back by itself.
 - **Backups** before every deploy and on a schedule, with optional encrypted off-site copies.
-- **Automatic updates**: a daily check for new versions of Drupal core, modules and all other Composer packages. They get a pull request, and when the [Playwright](https://playwright.dev/) tests pass it is merged and deployed. New projects start with this on; `updates` in `active-drupal.yml` turns it down or off.
+- **Automatic updates**: a daily check for new versions of Drupal core, modules and all other Composer packages. They get a pull request, and when the [Playwright](https://playwright.dev/) tests pass it is merged and deployed. New projects start with this on, and it becomes active when they have tests of their own; `updates` in `active-drupal.yml` turns it down or off.
 - **Sanitized data** for every environment below production.
 - **Per-environment settings and secrets** kept on the host, outside the repository.
 - **Protected non-production sites**: a password in front of them, and no indexing by search engines.
@@ -56,7 +56,7 @@ updates:
 ```
 
 - In the repository, turn on *Settings > Actions > General > Allow GitHub Actions to create and approve pull requests*.
-- Add tests for what your site must be able to do: they are the only thing between an update and production.
+- Add Playwright tests for what your site must be able to do, next to `tests/playwright/specs/starter.spec.ts`. Until there are some, automatic updates stay inactive and the daily run says so. At least one of them has to run and pass before an update is merged; the starter test and skipped tests do not count.
 - A deploy ships everything on the main branch, not only the updates. Use `deploy: ['dev']` to keep going live by hand.
 - A known vulnerability without a fixed release does not hold back other updates. An update that would bring in a new one is refused.
 - The time is in `.github/workflows/updates.yml`: daily at 10:00, Europe/Prague.

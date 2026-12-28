@@ -73,7 +73,9 @@ deploy:
     # contains: 'Some text that is always on the page'
 
 # Daily updates of Drupal core, modules and all other Composer packages
-# (.github/workflows/updates.yml).
+# (.github/workflows/updates.yml). With auto_merge they stay inactive until the
+# project has Playwright tests of its own in tests/playwright/specs, next to
+# starter.spec.ts, which does not count.
 updates:
   # Open a pull request when there are updates.
   enabled: true

@@ -1,7 +1,7 @@
 # Daily updates of Drupal core, modules and all other Composer packages. When
 # there are any, they get a pull request. "updates" in active-drupal.yml says
 # whether it is merged once its tests pass, where it is deployed, or that
-# nothing happens at all.
+# nothing happens at all. Merging needs Playwright tests of the project's own.
 #
 # Needs Settings > Actions > General > "Allow GitHub Actions to create and
 # approve pull requests".
