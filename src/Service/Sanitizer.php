@@ -18,6 +18,8 @@ use ActiveDrupal\Host\State;
  */
 final class Sanitizer
 {
+    private const CLOSED_BY_SYNC = 'sync in progress';
+
     public function __construct(private readonly Context $context)
     {
     }
@@ -148,7 +150,9 @@ final class Sanitizer
             $context->step(sprintf('Loading the sanitized copy of production into "%s"', $env));
             // The environment is closed while its database is replaced. When this fails half-way
             // it stays closed: run the sync again, or reopen it with "maintenance <env> --off".
-            $closedHere = $context->maintenance()->enable($env, 'sync in progress');
+            // The lock is ours, so a closure by a sync is a leftover of one that failed.
+            $closedHere = $context->maintenance()->enable($env, self::CLOSED_BY_SYNC)
+                || $context->maintenance()->reason($env) === self::CLOSED_BY_SYNC;
             $database->dropAllTables($data['database']);
             $database->import($data['database'], $layout->sanitizedDump());
             $context->step('Applying this environment\'s code to the data (drush deploy)');

@@ -96,6 +96,8 @@ final class InitTest extends TestCase
         self::assertSame(['prod' => 'main', 'dev' => 'dev'], $config->branches());
         self::assertStringContainsString('branches: [main, dev]', (string) file_get_contents($project . '/.github/workflows/deploy.yml'));
         self::assertFileExists($project . '/tests/playwright/package-lock.json');
+        self::assertTrue($config->visual()['enabled']);
+        self::assertTrue($config->refreshBeforeDeploy('dev'));
         // The update workflow leaves this name out when it looks for the project's own tests.
         self::assertSame(['.', '..', 'starter.spec.ts'], scandir($project . '/tests/playwright/specs'));
         self::assertStringContainsString('starter.spec.ts does not count', $output);

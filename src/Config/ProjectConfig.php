@@ -179,6 +179,20 @@ final class ProjectConfig
     }
 
     /**
+     * The first development environment: what feature branches are compared with and get their data from.
+     */
+    public function developmentEnvironment(): ?string
+    {
+        foreach ($this->environments as $name => $settings) {
+            if ($settings['type'] === Environment::TYPE_DEVELOPMENT) {
+                return $name;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Resolves a declared environment, a preview ("pr-12") or the scratch environment.
      */
     public function environment(string $name): Environment
@@ -274,6 +288,52 @@ final class ProjectConfig
         }
 
         return $flags + ['deploy' => array_values(array_unique($deploy))];
+    }
+
+    /**
+     * Whether a development environment gets a fresh sanitized copy of production before each deploy.
+     */
+    public function refreshBeforeDeploy(string $env): bool
+    {
+        $value = $this->get('deploy.refresh', false);
+        if (!is_bool($value)) {
+            throw new ConfigException('"deploy.refresh" must be true or false.');
+        }
+
+        return $value && $this->productionEnvironment() !== null && ($this->environments[$env]['type'] ?? null) === Environment::TYPE_DEVELOPMENT;
+    }
+
+    /**
+     * Which pages are photographed and compared. Without a "visual" section none are.
+     *
+     * @return array{enabled: bool, paths: list<string>, ignore: list<string>, max_diff_pixels: int}
+     */
+    public function visual(): array
+    {
+        $enabled = $this->get('visual.enabled', false);
+        if (!is_bool($enabled)) {
+            throw new ConfigException('"visual.enabled" must be true or false.');
+        }
+        $paths = $this->stringList('visual.paths');
+        foreach ($paths as $path) {
+            if (preg_match('#^/(?!/)[^\s\\\\]*$#D', $path) !== 1) {
+                throw new ConfigException(sprintf('"visual.paths" entries are paths on the site that start with one "/", got: %s', $path));
+            }
+        }
+        $ignore = $this->stringList('visual.ignore');
+        foreach ($ignore as $selector) {
+            // They end up in a style sheet.
+            if (preg_match('/[{}<;@]|\/\*/', $selector) === 1) {
+                throw new ConfigException(sprintf('"visual.ignore" entries must be CSS selectors, got: %s', $selector));
+            }
+        }
+
+        return [
+            'enabled' => $enabled,
+            'paths' => $paths === [] ? ['/'] : array_values(array_unique($paths)),
+            'ignore' => $ignore,
+            'max_diff_pixels' => $this->int('visual.max_diff_pixels', 100, 0, 10_000_000),
+        ];
     }
 
     /**

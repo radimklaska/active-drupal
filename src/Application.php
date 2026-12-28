@@ -48,6 +48,7 @@ final class Application extends ConsoleApplication
             new Command\DatabaseRegisterCommand(),
             new Command\DatabaseConfirmCommand(),
             new Command\DatabaseListCommand(),
+            new Command\DatabaseExportCommand(),
         ]);
     }
 

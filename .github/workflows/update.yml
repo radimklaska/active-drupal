@@ -163,6 +163,13 @@ jobs:
       dry-run: ${{ inputs.dry-run }}
       merge-method: ${{ inputs.merge-method }}
       toolkit-ref: ${{ inputs.toolkit-ref }}
+    secrets:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
 
   # One update that breaks the site must not hold back a security fix.
   security:
@@ -184,6 +191,13 @@ jobs:
       dry-run: ${{ inputs.dry-run }}
       merge-method: ${{ inputs.merge-method }}
       toolkit-ref: ${{ inputs.toolkit-ref }}
+    secrets:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
 
   deploy:
     name: Deploy the updates
@@ -203,6 +217,8 @@ jobs:
       ref: ${{ needs.security.outputs.merged || needs.updates.outputs.merged }}
       php-version: ${{ inputs.php-version }}
       toolkit-ref: ${{ inputs.toolkit-ref }}
+      # A difference on the first environment keeps the updates from the next one.
+      visual-differences: fail
     secrets:
       DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
       DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
@@ -295,6 +311,13 @@ jobs:
       dry-run: ${{ inputs.dry-run }}
       merge-method: ${{ inputs.merge-method }}
       toolkit-ref: ${{ inputs.toolkit-ref }}
+    secrets:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
 
   preview:
     name: Preview of the major updates

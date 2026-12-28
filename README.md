@@ -10,6 +10,7 @@ Git-driven Drupal environments on low-cost SSH hosting: atomic releases, a previ
 - **Atomic releases**: the site is built on a GitHub Actions runner with Composer, uploaded as a new release, and switched live with one link change. A failed deploy rolls back by itself.
 - **Backups** before every deploy and on a schedule, with optional encrypted off-site copies.
 - **Automatic updates**: a daily check for new versions of Drupal core, modules and all other Composer packages, and an extra one for security fixes right after Drupal releases them. They get a pull request, and when the [Playwright](https://playwright.dev/) tests pass it is merged and deployed. New major versions wait for a person. New projects start with this on, and it becomes active when they have tests of their own; `updates` in `active-drupal.yml` turns it down or off.
+- **Visual comparison**: Playwright photographs the pages you name and shows what a pull request or a deploy changed.
 - **Sanitized data** for every environment below production.
 - **Per-environment settings and secrets** kept on the host, outside the repository.
 - **Protected non-production sites**: a password in front of them, and no indexing by search engines.
@@ -104,6 +105,34 @@ There are two schedules, both in `.github/workflows/updates.yml`:
 - A known vulnerability without a fixed release does not hold back other updates. An update that would bring in a new one is refused.
 
 A project that was set up earlier gets nothing until it runs `init` again, which adds the missing files, and adds the setting itself. The job in `.github/workflows/updates.yml` has to grant `issues: write`; without it the workflow does not start. To run the browser tests on every pull request, it also sets `browser-tests: true` in `.github/workflows/ci.yml`.
+
+### Checks in DDEV and visual comparison
+
+The checks of a pull request run in DDEV on GitHub. When the workflow gets the deploy secrets, the browser tests run on the database of the development site, brought up to date with `drush deploy`; without them, for example for a fork, they run on a freshly installed site. Pull requests to the branch of production (releases, hotfixes and automatic updates) use the sanitized copy of production instead.
+
+```yaml
+deploy:
+  refresh: true        # sanitized copy of production into dev before each deploy
+visual:
+  enabled: true
+  paths: ['/', '/contact']
+  ignore: ['.release-info']
+```
+
+| What | Is compared with |
+|---|---|
+| A pull request to `dev`, in DDEV | the development site, on the same data |
+| A pull request to `main`, in DDEV | `main` without the change, also in DDEV and on the same data |
+| Development after a deploy | development right before it, after the refresh from production |
+| Production after a deploy | production right before it |
+
+A difference is a warning, with a report that shows both pictures. For automatic updates it stops the merge, or the deploy to the next environment; what is already live stays live.
+
+- `refresh` replaces the database of the development site on every deploy. Content made there by hand is lost.
+- Reports are artifacts of the workflow run. In a public repository everybody who is signed in to GitHub can see the pictures in them. The database is handed from job to job encrypted with `PREVIEW_AUTH`.
+- The comparison of pull requests needs one deploy to development with this version of the toolkit first.
+
+A project that was set up earlier adds the two settings and the `secrets` of [ci.yml](templates/project/.github/workflows/ci.yml) by hand.
 
 ## What is deployed where
 

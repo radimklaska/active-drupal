@@ -80,6 +80,7 @@ final class ReleasePlanCommand extends BaseCommand
             }
             $excludes[] = './' . $pattern;
         }
+        $production = $config->productionEnvironment();
         $plan = [
             'project' => $config->project,
             'environment' => $environment->name,
@@ -111,7 +112,11 @@ final class ReleasePlanCommand extends BaseCommand
             ],
             'protect' => !$environment->isProduction() && (bool) $config->get('protect.enabled', true),
             'domain' => $config->domain,
-            'production' => $config->productionEnvironment(),
+            'production' => $production,
+            'production_url' => $production === null ? null : $config->environment($production)->url(),
+            'development' => $config->developmentEnvironment(),
+            'refresh' => $config->refreshBeforeDeploy($environment->name),
+            'visual' => $config->visual(),
             'previews' => ['enabled' => $config->previewsEnabled, 'max' => $config->previewsMax, 'ttl_days' => $config->previewsTtlDays],
             'backup' => ['enabled' => (bool) $config->get('backup.enabled', true), 'max_age_hours' => $config->int('backup.max_age_hours', 36, 1, 10000)],
             'updates' => $config->updates(),

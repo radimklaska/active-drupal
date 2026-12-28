@@ -281,6 +281,10 @@ final class OperationsTest extends TestCase
         self::assertContains('./.git', $plan['excludes']);
         self::assertSame(['enabled' => true, 'max' => 3, 'ttl_days' => 14], $plan['previews']);
         self::assertSame('prod', $plan['production']);
+        self::assertSame('https://example.com', $plan['production_url']);
+        self::assertSame('dev', $plan['development']);
+        self::assertFalse($plan['refresh']);
+        self::assertFalse($plan['visual']['enabled']);
         self::assertSame(['enabled' => false, 'auto_merge' => false, 'major' => true, 'deploy' => []], $plan['updates']);
 
         // Without a commit the plan describes the environment only.

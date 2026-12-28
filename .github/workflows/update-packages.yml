@@ -35,6 +35,19 @@ on:
       toolkit-ref:
         type: string
         required: true
+    secrets:
+      DEPLOY_SSH_HOST:
+        required: false
+      DEPLOY_SSH_USER:
+        required: false
+      DEPLOY_SSH_KEY:
+        required: false
+      DEPLOY_SSH_KNOWN_HOSTS:
+        required: false
+      DEPLOY_SSH_PORT:
+        required: false
+      PREVIEW_AUTH:
+        required: false
     outputs:
       merged:
         description: The commit on the updated branch, when the pull request was merged.
@@ -432,6 +445,19 @@ jobs:
       require-own-tests: ${{ needs.prepare.outputs.auto-merge == 'true' }}
       # The first job made sure that the updates add none.
       fail-on-advisories: false
+      # Nobody looks at these before they are merged, so an update that changes a page waits for
+      # a person. A person decides about major versions anyway.
+      target-branch: ${{ inputs.branch }}
+      visual-differences: ${{ inputs.kind == 'major' && 'warn' || 'fail' }}
+      artifact-suffix: -${{ inputs.kind }}
+      toolkit-ref: ${{ inputs.toolkit-ref }}
+    secrets:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
 
   # What the called checks came to, for the comment on the pull request.
   result:
