@@ -235,6 +235,28 @@ final class BackupAndSanitizeTest extends TestCase
         self::assertFileDoesNotExist($layout->publicFilesDir('dev') . '/css/aggregated.css');
     }
 
+    public function testSyncReopensWhatAFailedSyncLeftClosed(): void
+    {
+        [$sandbox, $live] = $this->production();
+        $layout = $sandbox->layout;
+        $dev = $sandbox->upload('dev');
+        self::assertSame(0, $sandbox->deploy('dev', $dev), $sandbox->lastOutput);
+        $sync = ['command' => 'sync', 'environment' => 'dev', '--yes' => true];
+
+        file_put_contents($layout->releaseDir('dev', $dev) . '/.fake-fail', 'deploy');
+        self::assertSame(1, $sandbox->run($live, $sync));
+        self::assertFileExists($layout->maintenanceFile('dev'));
+
+        unlink($layout->releaseDir('dev', $dev) . '/.fake-fail');
+        self::assertSame(0, $sandbox->run($live, $sync), $sandbox->lastOutput);
+        self::assertFileDoesNotExist($layout->maintenanceFile('dev'));
+
+        // A closure made by hand stays.
+        self::assertSame(0, $sandbox->run($live, ['command' => 'maintenance', 'environment' => 'dev', '--on' => true]), $sandbox->lastOutput);
+        self::assertSame(0, $sandbox->run($live, $sync), $sandbox->lastOutput);
+        self::assertFileExists($layout->maintenanceFile('dev'));
+    }
+
     public function testDatabaseOfLowerEnvironmentsCanBeExported(): void
     {
         [$sandbox, $live] = $this->production();
