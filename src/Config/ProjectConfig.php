@@ -16,10 +16,11 @@ final class ProjectConfig
 
     private const NAME_PATTERN = '/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/D';
     private const HOST_PATTERN = '/^(?=.{1,253}\z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/D';
+    private const BRANCH_PATTERN = '#^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$#D';
     private const ADAPTERS = ['active24', 'generic'];
 
     /**
-     * @param array<string, array{type: string, host: ?string}> $environments
+     * @param array<string, array{type: string, host: ?string, branch: ?string}> $environments
      * @param array<string, mixed> $raw
      */
     private function __construct(
@@ -106,7 +107,14 @@ final class ProjectConfig
             if ($envHost !== null) {
                 self::assertHostName($envHost, sprintf('environments.%s.host', $name));
             }
-            $environments[$name] = ['type' => $type, 'host' => $envHost];
+            $branch = $settings['branch'] ?? null;
+            if ($branch !== null && (!is_string($branch) || preg_match(self::BRANCH_PATTERN, $branch) !== 1 || str_contains($branch, '..'))) {
+                throw new ConfigException(sprintf('"environments.%s.branch" must be the name of a Git branch.', $name));
+            }
+            if ($branch !== null && in_array($branch, array_column($environments, 'branch'), true)) {
+                throw new ConfigException(sprintf('Branch "%s" belongs to more than one environment.', $branch));
+            }
+            $environments[$name] = ['type' => $type, 'host' => $envHost, 'branch' => $branch];
         }
         if ($productionCount > 1) {
             throw new ConfigException('Only one environment may have type "production".');
@@ -326,6 +334,45 @@ final class ProjectConfig
             'ignore' => $ignore,
             'max_diff_pixels' => $this->int('visual.max_diff_pixels', 100, 0, 10_000_000),
         ];
+    }
+
+    /**
+     * The Git branch each environment follows, for the environments that name one.
+     *
+     * @return array<string, string>
+     */
+    public function branches(): array
+    {
+        return array_filter(array_map(static fn (array $settings): ?string => $settings['branch'], $this->environments));
+    }
+
+    /**
+     * Which branches the update workflow works on and what it deploys from each.
+     *
+     * When production has a branch of its own, updates that go live by themselves are
+     * made on it, like a hotfix, and are merged into the development branch afterwards.
+     * A project that keeps production out of "updates.deploy" gets them on the
+     * development branch. Null means that the environments do not name the branch.
+     *
+     * @return array{branch: ?string, development: ?string, deploy: list<string>, deploy_development: list<string>}
+     */
+    public function updateFlow(): array
+    {
+        $deploy = $this->updates()['deploy'];
+        $branches = $this->branches();
+        $production = $this->productionEnvironment();
+        $live = $branches[$production ?? ''] ?? null;
+        unset($branches[$production ?? '']);
+        $development = $live === null ? null : (array_values($branches)[0] ?? null);
+        if ($development === null) {
+            return ['branch' => $live, 'development' => null, 'deploy' => $deploy, 'deploy_development' => []];
+        }
+        $follows = array_values(array_filter($deploy, fn (string $name): bool => ($this->environments[$name]['branch'] ?? null) === $development));
+        if (!in_array($production, $deploy, true)) {
+            return ['branch' => $development, 'development' => $development, 'deploy' => $deploy, 'deploy_development' => $follows];
+        }
+
+        return ['branch' => $live, 'development' => $development, 'deploy' => array_values(array_diff($deploy, $follows)), 'deploy_development' => $follows];
     }
 
     /**

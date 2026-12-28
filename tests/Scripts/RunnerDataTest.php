@@ -122,7 +122,27 @@ final class RunnerDataTest extends TestCase
         self::assertSame(1, $code);
         self::assertFileDoesNotExist($target);
 
-        [$code] = $this->runScript('runner-export.sh', [$this->plan(['environment' => 'prod', 'type' => 'production']), $target]);
+        [$code] = $this->runScript('runner-export.sh', [$this->plan(['environment' => 'pr-1', 'type' => 'preview']), $target]);
         self::assertSame(1, $code);
+    }
+
+    public function testProductionIsOnlyFetchedAsTheSanitizedCopy(): void
+    {
+        $target = $this->tempDir() . '/dump.sql.gz';
+        $plan = $this->plan(['environment' => 'prod', 'type' => 'production']);
+        // Production could answer, but must not be asked.
+        $this->host('envs/prod/current/vendor/radimklaska/active-drupal/src/Command/DatabaseExportCommand.php', '');
+        $this->host('envs/prod/current/vendor/bin/active-drupal', '<?php echo gzencode("live data");');
+
+        [$code, $output] = $this->runScript('runner-export.sh', [$plan, $target]);
+        self::assertSame(0, $code, $output);
+        self::assertStringContainsString('no sanitized copy of production yet', $output);
+        self::assertFileDoesNotExist($target);
+
+        $this->host('shared/sanitized/latest.sql.gz', (string) gzencode('sanitized'));
+        [$code, $output] = $this->runScript('runner-export.sh', [$plan, $target]);
+        self::assertSame(0, $code, $output);
+        self::assertSame('sanitized', gzdecode((string) file_get_contents($target)));
+        self::assertSame('0600', substr(sprintf('%o', fileperms($target)), -4));
     }
 }

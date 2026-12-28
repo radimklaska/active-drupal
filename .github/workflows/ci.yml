@@ -1,11 +1,15 @@
 # Checks a Drupal project that uses active-drupal, in DDEV: Composer files, PHP
 # syntax, the active-drupal configuration and, optionally, that the site
 # installs from its exported configuration, passes its Playwright tests and
-# looks like the development site.
+# looks the same as before.
 #
 # It works without secrets, so it is safe for pull requests from forks. With the
 # deploy secrets the tests run on the database of the development environment,
 # and with "visual" turned on in active-drupal.yml the pages are compared with it.
+#
+# A change to the branch of production (a hotfix, an automatic update, a release)
+# has no business with what is on the development site. It is tested on the
+# sanitized copy of production and compared with that branch without the change.
 #
 # The first job holds the SSH key and runs only the scripts of this toolkit. The
 # second one runs the project's code; it gets no more than PREVIEW_AUTH, to open
@@ -51,8 +55,12 @@ on:
         description: Space-separated directories with the project's own PHP code.
         type: string
         default: 'web/modules/custom web/themes/custom web/profiles/custom scripts'
+      target-branch:
+        description: Branch the change is for. Default is the one of the pull request or the push.
+        type: string
+        default: ''
       visual-differences:
-        description: 'What to do when pages look different from the development site: warn or fail.'
+        description: 'What to do when pages look different than before: warn or fail.'
         type: string
         default: warn
       artifact-suffix:
@@ -82,7 +90,7 @@ permissions:
 
 jobs:
   development:
-    name: Data and pictures of the development site
+    name: Data and pictures to test with
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -90,6 +98,8 @@ jobs:
     outputs:
       data: ${{ steps.data.outputs.available }}
       pictures: ${{ steps.pictures.outputs.pictures }}
+      # The checks take the pictures of the target branch themselves, on the same data.
+      before: ${{ steps.plan.outputs.live == 'true' && steps.plan.outputs.visual == 'true' }}
     steps:
       - name: See what this run may use
         id: access
@@ -125,19 +135,27 @@ jobs:
           path: .active-drupal-toolkit
           persist-credentials: false
 
-      - name: Describe the development environment
+      - name: Find the environment the change is for
         id: plan
         if: ${{ steps.access.outputs.granted == 'true' }}
         env:
           ACTIVE_DRUPAL_PROJECT_DIR: ${{ github.workspace }}/${{ inputs.working-directory }}
+          TARGET: ${{ inputs.target-branch || github.base_ref || github.ref_name }}
         run: |
           set -euo pipefail
           composer install --no-dev --no-interaction --no-progress --no-scripts --no-plugins --working-dir=.active-drupal-toolkit
-          environment="$(php .active-drupal-toolkit/bin/active-drupal release:plan | jq -r '.development // empty')"
+          php .active-drupal-toolkit/bin/active-drupal release:plan > "$RUNNER_TEMP/plan.json"
+          environment="$(jq -r '.development // empty' "$RUNNER_TEMP/plan.json")"
           if [ -z "$environment" ]; then
             echo "The project has no development environment."
             exit 0
           fi
+          # Only when production has a branch of its own does the development site run other code.
+          if jq -e --arg target "$TARGET" '.production as $production | $production != null and .branches[$production] == $target' "$RUNNER_TEMP/plan.json" > /dev/null; then
+            environment="$(jq -r .production "$RUNNER_TEMP/plan.json")"
+            echo "live=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "A change for \"$TARGET\", tested with the data for \"$environment\"."
           php .active-drupal-toolkit/bin/active-drupal release:plan "$environment" > "$RUNNER_TEMP/plan.json"
           echo "found=true" >> "$GITHUB_OUTPUT"
           echo "visual=$(jq -r '.visual.enabled' "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
@@ -174,7 +192,7 @@ jobs:
 
       # Without the same data on both sides the pictures would differ for no reason.
       - name: Set up Node.js
-        if: ${{ steps.plan.outputs.visual == 'true' && steps.data.outputs.available == 'true' }}
+        if: ${{ steps.plan.outputs.visual == 'true' && steps.plan.outputs.live != 'true' && steps.data.outputs.available == 'true' }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -182,7 +200,7 @@ jobs:
 
       - name: Take pictures of the development site
         id: pictures
-        if: ${{ steps.plan.outputs.visual == 'true' && steps.data.outputs.available == 'true' }}
+        if: ${{ steps.plan.outputs.visual == 'true' && steps.plan.outputs.live != 'true' && steps.data.outputs.available == 'true' }}
         env:
           PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
           VISUAL_OUTPUT: ${{ runner.temp }}/visual
@@ -222,7 +240,7 @@ jobs:
           echo "::error::browser-tests needs install-test: the tests run against the installed site."
           exit 1
 
-      - name: Get the database of the development site
+      - name: Get the database to test with
         if: ${{ needs.development.outputs.data == 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -230,7 +248,7 @@ jobs:
           path: ${{ runner.temp }}/development
 
       # Before any code of the project runs. No later step gets the password.
-      - name: Open the database of the development site
+      - name: Open the database
         if: ${{ needs.development.outputs.data == 'true' }}
         working-directory: ${{ runner.temp }}/development
         env:
@@ -244,6 +262,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
+          # With the commit before it: the target branch without the change.
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Get the toolkit
@@ -339,22 +359,61 @@ jobs:
             exit 1
           fi
 
-      - name: Load the data of the development site
+      - name: Set up Node.js
+        if: ${{ inputs.browser-tests || needs.development.outputs.data == 'true' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Prepare the comparison
+        if: >-
+          ${{ inputs.install-test && needs.development.outputs.data == 'true'
+          && (needs.development.outputs.before == 'true' || (needs.development.outputs.pictures || '0') != '0') }}
+        run: |
+          set -euo pipefail
+          "$TOOLKIT/scripts/runner-visual.sh" prepare
+          composer install --no-dev --no-interaction --no-progress --no-scripts --no-plugins --quiet --working-dir="$TOOLKIT"
+          export ACTIVE_DRUPAL_PROJECT_DIR="$PWD"
+          development="$(php "$TOOLKIT/bin/active-drupal" release:plan | jq -r .development)"
+          php "$TOOLKIT/bin/active-drupal" release:plan "$development" > "$RUNNER_TEMP/development-plan.json"
+
+      # The first parent is the target branch: of the merge that GitHub makes for a pull
+      # request, of a pushed merge, and of the one commit of an automatic update.
+      - name: Take pictures without the change
+        id: before
+        if: ${{ inputs.install-test && needs.development.outputs.data == 'true' && needs.development.outputs.before == 'true' }}
+        # A change may be there to repair what is broken without it.
+        continue-on-error: true
+        env:
+          VISUAL_OUTPUT: ${{ runner.temp }}/visual
+        run: |
+          set -euo pipefail
+          echo "change=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          git checkout --quiet --force --detach HEAD^1
+          ddev composer install --no-dev --prefer-dist --no-interaction --no-progress
+          ddev import-db --file="$RUNNER_TEMP/development/development.sql.gz"
+          "$TOOLKIT/scripts/ddev-drush.sh" deploy --yes
+          VISUAL_URL="$SITE_URL" "$TOOLKIT/scripts/runner-visual.sh" take "$RUNNER_TEMP/development-plan.json" "$RUNNER_TEMP/pictures"
+
+      - name: Go back to the change
+        if: ${{ steps.before.outputs.change != '' }}
+        env:
+          CHANGE: ${{ steps.before.outputs.change }}
+        run: |
+          set -euo pipefail
+          git checkout --quiet --force --detach "$CHANGE"
+          ddev composer install --no-dev --prefer-dist --no-interaction --no-progress
+
+      - name: Load the data and deploy the change on it
         id: data
         if: ${{ inputs.install-test && needs.development.outputs.data == 'true' }}
         run: |
           set -euo pipefail
           ddev import-db --file="$RUNNER_TEMP/development/development.sql.gz"
           rm "$RUNNER_TEMP/development/development.sql.gz"
-          # What a deploy of this change does to the development site.
+          # What a deploy of this change does to the site.
           "$TOOLKIT/scripts/ddev-drush.sh" deploy --yes
-
-      - name: Set up Node.js
-        if: ${{ inputs.browser-tests }}
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          package-manager-cache: false
 
       # Before the browser tests, which write and delete content.
       - name: Get the pictures of the development site
@@ -364,20 +423,15 @@ jobs:
           name: development-pictures${{ inputs.artifact-suffix }}
           path: ${{ runner.temp }}/pictures
 
-      - name: Compare the pages with the development site
+      - name: Compare the pages with the pictures
         id: visual
-        if: ${{ steps.data.outcome == 'success' && (needs.development.outputs.pictures || '0') != '0' }}
+        if: >-
+          ${{ steps.data.outcome == 'success' && ((needs.development.outputs.pictures || '0') != '0'
+          || (steps.before.outcome == 'success' && steps.before.outputs.pictures != '0')) }}
         env:
           VISUAL_OUTPUT: ${{ runner.temp }}/visual
           VISUAL_LABEL: this change
-        run: |
-          set -euo pipefail
-          "$TOOLKIT/scripts/runner-visual.sh" prepare
-          composer install --no-dev --no-interaction --no-progress --no-scripts --no-plugins --quiet --working-dir="$TOOLKIT"
-          export ACTIVE_DRUPAL_PROJECT_DIR="$PWD"
-          development="$(php "$TOOLKIT/bin/active-drupal" release:plan | jq -r .development)"
-          php "$TOOLKIT/bin/active-drupal" release:plan "$development" > "$RUNNER_TEMP/development-plan.json"
-          VISUAL_URL="$SITE_URL" "$TOOLKIT/scripts/runner-visual.sh" compare "$RUNNER_TEMP/development-plan.json" "$RUNNER_TEMP/pictures"
+        run: VISUAL_URL="$SITE_URL" "$TOOLKIT/scripts/runner-visual.sh" compare "$RUNNER_TEMP/development-plan.json" "$RUNNER_TEMP/pictures"
 
       - name: Keep the report of the comparison
         if: ${{ steps.visual.outputs.result == 'different' }}
@@ -451,10 +505,10 @@ jobs:
           if [ "$(jq -r '.visual.enabled // false' "$RUNNER_TEMP/plan.json")" != true ]; then
             echo "The visual comparison is turned off in active-drupal.yml."
           elif [ "$RESULT" = different ]; then
-            echo "::error::Pages look different from the development site. See the visual-report attached to this run."
+            echo "::error::Pages look different than without this change. See the visual-report attached to this run."
             exit 1
           elif [ "$RESULT" != same ]; then
-            echo "::error::The pages could not be compared with the development site, so nothing vouches for how they look. The first job says why."
+            echo "::error::The pages could not be compared, so nothing vouches for how they look. The first job or the step \"Take pictures without the change\" says why."
             exit 1
           fi
 

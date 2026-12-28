@@ -1,26 +1,48 @@
-# main -> dev automatically, production by hand, a preview per pull request.
+# main -> production, dev -> development, a preview per pull request. So the history
+# of main is the history of the live site: git log --first-parent main
 name: Deploy
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
     types: [opened, synchronize, reopened, closed]
+  # Deploys the selected branch again, main or dev, to its own environment.
   workflow_dispatch:
-    inputs:
-      environment:
-        description: Environment to deploy the selected branch to
-        type: choice
-        options: [prod, dev]
-        default: prod
 
 permissions:
   contents: read
 
+# In the order of the pushes. When several wait, the newest one is enough.
+concurrency:
+  group: deploy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  dev:
+  production:
+    name: Production
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    uses: radimklaska/active-drupal/.github/workflows/deploy.yml@main
+    permissions:
+      contents: read
+      # For the overview of the environments on the Deployments page.
+      deployments: write
+    with:
+      environment: prod
+      php-version: '8.4'
+    secrets:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      ACTIVE24_API_KEY: ${{ secrets.ACTIVE24_API_KEY }}
+      ACTIVE24_API_SECRET: ${{ secrets.ACTIVE24_API_SECRET }}
+      PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+
+  development:
     name: Development
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
     uses: radimklaska/active-drupal/.github/workflows/deploy.yml@main
     permissions:
       contents: read
@@ -39,33 +61,12 @@ jobs:
       ACTIVE24_API_SECRET: ${{ secrets.ACTIVE24_API_SECRET }}
       PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
 
-  manual:
-    name: Chosen environment
-    # Production takes what is on the main branch, nothing else.
-    if: github.event_name == 'workflow_dispatch' && (inputs.environment != 'prod' || github.ref == 'refs/heads/main')
-    uses: radimklaska/active-drupal/.github/workflows/deploy.yml@main
-    permissions:
-      contents: read
-      # For the overview of the environments on the Deployments page.
-      deployments: write
-    with:
-      environment: ${{ inputs.environment }}
-      php-version: '8.4'
-    secrets:
-      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
-      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
-      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
-      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
-      ACTIVE24_API_KEY: ${{ secrets.ACTIVE24_API_KEY }}
-      ACTIVE24_API_SECRET: ${{ secrets.ACTIVE24_API_SECRET }}
-      PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
-
   preview:
     name: Preview
     # Only for branches of this repository: pull requests from forks never get the secrets.
+    # A release, dev into main, needs none: the development site shows it.
     if: >-
-      github.event_name == 'pull_request' && github.event.action != 'closed'
+      github.event_name == 'pull_request' && github.event.action != 'closed' && github.head_ref != 'dev'
       && github.event.pull_request.head.repo.full_name == github.repository
       && github.actor != 'dependabot[bot]'
     uses: radimklaska/active-drupal/.github/workflows/deploy.yml@main
@@ -106,7 +107,7 @@ jobs:
   preview-cleanup:
     name: Remove the preview
     if: >-
-      github.event_name == 'pull_request' && github.event.action == 'closed'
+      github.event_name == 'pull_request' && github.event.action == 'closed' && github.head_ref != 'dev'
       && github.event.pull_request.head.repo.full_name == github.repository
     uses: radimklaska/active-drupal/.github/workflows/destroy.yml@main
     permissions:

@@ -25,10 +25,14 @@ host:
   # disk_limit_mb: 5000
 
 environments:
+  # A push to the branch of an environment deploys it, and nothing else does. The
+  # names are also in .github/workflows/deploy.yml, because GitHub reads them there.
   prod:
     type: production
+    branch: main
   dev:
     type: development
+    branch: dev
 
 # A preview environment per pull request: pr-<number>.__DOMAIN__
 previews:
@@ -88,14 +92,14 @@ updates:
   # New major versions get a pull request of their own, with a preview when these
   # are on. It is never merged automatically. An issue names what blocks one.
   major: true
-  # Where to deploy after such a merge, one after the other; the first failure
-  # stops the rest. A deploy ships everything that is on the main branch, not
-  # only the updates. Leave "prod" out to keep going live a decision, or use []
-  # to deploy nothing.
+  # Where such a merge goes. With "prod", updates start from main, go live and are
+  # then merged into dev, so nothing unfinished on dev goes live with them. Leave
+  # "prod" out and they go to dev and wait for the next release.
   deploy: ['dev', 'prod']
 
 # Pictures of these pages, compared by Playwright on a desktop and a phone size:
 # - a pull request, running in DDEV on GitHub, with the development site,
+#   or, when it is for the branch of production, with that branch in DDEV,
 # - development and production with themselves, right before and after a deploy.
 # A difference is a warning with a report; for automatic updates it stops the
 # merge, or the deploy to the next environment.

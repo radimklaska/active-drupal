@@ -18,6 +18,9 @@ jobs:
       pull-requests: read
       # For the overview of the environments on the Deployments page.
       deployments: write
+    with:
+      # The settings production runs with.
+      config-ref: main
     secrets:
       DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
       DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}

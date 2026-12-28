@@ -83,6 +83,11 @@ remote test -x "$PLAN_WRAPPER" </dev/null || die "Nothing is deployed on the hos
 step "Running \"$operation\" for \"$PLAN_ENV\""
 remote_cli "${command[@]}" </dev/null
 summary "Operation \`$operation\` finished for \`$PLAN_ENV\`."
+branch="$(jq -r '.branch // empty' "$plan_file")"
+if [ -n "$branch" ] && [[ "$operation" = rollback* ]]; then
+  # Git is the record of what is live, and the next deploy goes by it.
+  warn "\"$PLAN_ENV\" does not serve what is on \"$branch\" any more. Revert there what you rolled back: the next deploy brings it back otherwise."
+fi
 
 case "$operation" in
   rollback | rollback-with-database)

@@ -7,6 +7,10 @@
 #   With "security-only" a run does nothing else.
 # - New major versions get a pull request with the test results and a preview. It
 #   is never merged here. An issue names what blocks a new major version.
+# - When the environments in active-drupal.yml name their branches, the first two
+#   work like a hotfix: they start from the branch of production, go live from it
+#   and are then merged into the development branch. Major versions go to the
+#   development branch, like any other change.
 #
 # Everything runs in this one workflow. A pull request or a merge made with the
 # token of a workflow starts no other workflows, so the checks and the deploys
@@ -24,7 +28,7 @@ on:
         type: string
         default: '8.4'
       branch:
-        description: Branch to update. Default is the default branch.
+        description: Branch to update. Default is the branch that active-drupal.yml names for production, or else the default branch.
         type: string
         default: ''
       dry-run:
@@ -93,9 +97,59 @@ jobs:
           esac
           printf '%s\n' "$answer"
 
+  branches:
+    name: Read which branches to work on
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      branch: ${{ steps.read.outputs.branch }}
+      development: ${{ steps.read.outputs.development }}
+      major: ${{ steps.read.outputs.major }}
+      deploy: ${{ steps.read.outputs.deploy }}
+      deploy-development: ${{ steps.read.outputs.deploy-development }}
+    steps:
+      - name: Read the project configuration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch || github.event.repository.default_branch }}
+          sparse-checkout: active-drupal.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Get the toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: radimklaska/active-drupal
+          ref: ${{ inputs.toolkit-ref }}
+          path: .active-drupal-toolkit
+          persist-credentials: false
+
+      - name: Read the branches
+        id: read
+        env:
+          ACTIVE_DRUPAL_PROJECT_DIR: ${{ github.workspace }}
+          BRANCH: ${{ inputs.branch }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          composer install --no-dev --no-interaction --no-progress --no-scripts --no-plugins --working-dir=.active-drupal-toolkit
+          php .active-drupal-toolkit/bin/active-drupal release:plan > "$RUNNER_TEMP/plan.json"
+          # A branch named by the caller is updated and nothing else.
+          jq -r --arg branch "$BRANCH" --arg default "$DEFAULT_BRANCH" '
+            (if $branch != "" then {branch: $branch, development: null, deploy: .updates.deploy, deploy_development: []} else .update_flow end) as $flow
+            | ($flow.branch // $default) as $base
+            | "branch=\($base)",
+              "major=\($flow.development // $base)",
+              # Empty when there is nothing to merge back, or when the project wants no updates at all.
+              "development=\(if .updates.enabled and $flow.development != $base then $flow.development // "" else "" end)",
+              "deploy=\($flow.deploy | tojson)",
+              "deploy-development=\($flow.deploy_development | tojson)"' "$RUNNER_TEMP/plan.json" | tee -a "$GITHUB_OUTPUT"
+
   updates:
     name: Security and minor updates
-    needs: permission
+    needs: [permission, branches]
     if: ${{ !inputs.security-only }}
     uses: ./.github/workflows/update-packages.yml
     permissions:
@@ -105,7 +159,7 @@ jobs:
       kind: compatible
       setting-missing: ${{ needs.permission.outputs.missing == 'true' }}
       php-version: ${{ inputs.php-version }}
-      branch: ${{ inputs.branch || github.event.repository.default_branch }}
+      branch: ${{ needs.branches.outputs.branch }}
       dry-run: ${{ inputs.dry-run }}
       merge-method: ${{ inputs.merge-method }}
       toolkit-ref: ${{ inputs.toolkit-ref }}
@@ -120,9 +174,9 @@ jobs:
   # One update that breaks the site must not hold back a security fix.
   security:
     name: Security fixes only
-    needs: [permission, updates]
+    needs: [permission, branches, updates]
     if: >-
-      ${{ !cancelled() && (inputs.security-only || (needs.updates.result == 'failure'
+      ${{ !cancelled() && needs.branches.result == 'success' && (inputs.security-only || (needs.updates.result == 'failure'
       && needs.updates.outputs.merged == '' && needs.permission.outputs.missing == 'false')) }}
     uses: ./.github/workflows/update-packages.yml
     permissions:
@@ -133,7 +187,7 @@ jobs:
       setting-missing: ${{ needs.permission.outputs.missing == 'true' }}
       tested-lock: ${{ needs.updates.outputs.lock }}
       php-version: ${{ inputs.php-version }}
-      branch: ${{ inputs.branch || github.event.repository.default_branch }}
+      branch: ${{ needs.branches.outputs.branch }}
       dry-run: ${{ inputs.dry-run }}
       merge-method: ${{ inputs.merge-method }}
       toolkit-ref: ${{ inputs.toolkit-ref }}
@@ -147,16 +201,16 @@ jobs:
 
   deploy:
     name: Deploy the updates
-    needs: [updates, security]
+    needs: [branches, updates, security]
     if: >-
       ${{ !cancelled() && (needs.updates.outputs.merged != '' || needs.security.outputs.merged != '')
-      && (needs.security.outputs.deploy || needs.updates.outputs.deploy) != '[]' }}
+      && needs.branches.outputs.deploy != '[]' }}
     strategy:
       # One after the other, in the order of the setting; a failure stops the rest.
       fail-fast: true
       max-parallel: 1
       matrix:
-        environment: ${{ fromJSON(needs.security.outputs.deploy || needs.updates.outputs.deploy || '[]') }}
+        environment: ${{ fromJSON(needs.branches.outputs.deploy || '[]') }}
     uses: ./.github/workflows/deploy.yml
     with:
       environment: ${{ matrix.environment }}
@@ -176,11 +230,75 @@ jobs:
       ACTIVE24_HOSTING_ID: ${{ secrets.ACTIVE24_HOSTING_ID }}
       PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
 
+  # Also without new updates: a hotfix that somebody merged gets into development this way.
+  # And also when the deploy failed: development is where the problem gets solved.
+  development:
+    name: Merge what is live into development
+    needs: [branches, updates, security, deploy]
+    if: ${{ !cancelled() && !inputs.dry-run && needs.branches.outputs.development != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      commit: ${{ steps.merge.outputs.commit }}
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.branches.outputs.branch }}
+          fetch-depth: 0
+
+      - name: Get the toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: radimklaska/active-drupal
+          ref: ${{ inputs.toolkit-ref }}
+          path: .active-drupal-toolkit
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Merge
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIVE: ${{ needs.branches.outputs.branch }}
+          DEVELOPMENT: ${{ needs.branches.outputs.development }}
+        run: .active-drupal-toolkit/scripts/runner-merge-back.sh "$LIVE" "$DEVELOPMENT"
+
+  # The merge was made with the token of this workflow, so it starts no deploy by itself.
+  deploy-development:
+    name: Deploy development
+    needs: [branches, development]
+    if: ${{ !cancelled() && needs.development.outputs.commit != '' && needs.branches.outputs.deploy-development != '[]' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        environment: ${{ fromJSON(needs.branches.outputs.deploy-development || '[]') }}
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: ${{ matrix.environment }}
+      ref: ${{ needs.development.outputs.commit }}
+      php-version: ${{ inputs.php-version }}
+      toolkit-ref: ${{ inputs.toolkit-ref }}
+    secrets:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      ACTIVE24_API_KEY: ${{ secrets.ACTIVE24_API_KEY }}
+      ACTIVE24_API_SECRET: ${{ secrets.ACTIVE24_API_SECRET }}
+      ACTIVE24_HOSTING_ID: ${{ secrets.ACTIVE24_HOSTING_ID }}
+      PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+
   # After the others, so that it starts from what they merged.
   major:
     name: Major updates
-    needs: [permission, updates, security, deploy]
-    if: ${{ !cancelled() && !inputs.security-only && needs.permission.outputs.missing != '' }}
+    needs: [permission, branches, updates, security, deploy, development]
+    if: ${{ !cancelled() && needs.branches.result == 'success' && !inputs.security-only && needs.permission.outputs.missing != '' }}
     uses: ./.github/workflows/update-packages.yml
     permissions:
       contents: write
@@ -189,7 +307,7 @@ jobs:
       kind: major
       setting-missing: ${{ needs.permission.outputs.missing == 'true' }}
       php-version: ${{ inputs.php-version }}
-      branch: ${{ inputs.branch || github.event.repository.default_branch }}
+      branch: ${{ needs.branches.outputs.major }}
       dry-run: ${{ inputs.dry-run }}
       merge-method: ${{ inputs.merge-method }}
       toolkit-ref: ${{ inputs.toolkit-ref }}

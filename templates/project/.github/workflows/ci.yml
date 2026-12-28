@@ -3,7 +3,7 @@ name: Checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
 
 permissions:
   contents: read
@@ -19,8 +19,8 @@ jobs:
       php-version: '8.4'
       # Runs the Playwright tests in tests/playwright.
       browser-tests: true
-    # With these the tests run on the data of the development site, and the pages
-    # are compared with it. Pull requests from forks do not get them.
+    # With these the tests run on sanitized data from the host, and the pages are
+    # compared with those before the change. Pull requests from forks do not get them.
     secrets:
       DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
       DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}

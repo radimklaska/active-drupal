@@ -6,7 +6,7 @@ Git-driven Drupal environments on low-cost SSH hosting: atomic releases, a previ
 
 ## What it does
 
-- **Production, dev and preview environments** from one hosting account, driven by Git: `main` deploys to dev, production is promoted by hand, every pull request gets its own preview.
+- **Production, dev and preview environments** from one hosting account, driven by Git: `main` is what is live, `dev` is the development site, and every pull request gets its own preview.
 - **Atomic releases**: the site is built on a GitHub Actions runner with Composer, uploaded as a new release, and switched live with one link change. A failed deploy rolls back by itself.
 - **Backups** before every deploy and on a schedule, with optional encrypted off-site copies.
 - **Automatic updates**: a daily check for new versions of Drupal core, modules and all other Composer packages, and an extra one for security fixes right after Drupal releases them. They get a pull request, and when the [Playwright](https://playwright.dev/) tests pass it is merged and deployed. New major versions wait for a person. New projects start with this on, and it becomes active when they have tests of their own; `updates` in `active-drupal.yml` turns it down or off.
@@ -45,6 +45,31 @@ composer install
 
 Then review `active-drupal.yml`, prepare the hosting, add the repository secrets and push. [Getting started](https://github.com/radimklaska/active-drupal/wiki/Getting-started) walks through each step.
 
+### Branches
+
+Two branches stay for good, and each is one environment:
+
+| Branch | Environment | What goes in |
+|---|---|---|
+| `main` | Production | `dev`, when it is ready to go live, and hotfixes |
+| `dev` | Development | Pull requests, and what went live without passing through `dev` |
+
+- **A change** starts from `dev` and goes back to `dev` with a pull request, which has a preview.
+- **A release** is a pull request from `dev` to `main`. Merging it deploys production. It has to be a merge commit, not squash or rebase: otherwise the two branches lose their common history and the next release has conflicts.
+- **A hotfix** starts from `main` and goes back to `main` with a pull request. Automatic updates, security fixes included, work the same way. The daily `Updates` run merges what is new on `main` into `dev`, or opens a pull request when there are conflicts.
+- **What went live, and when:** `git log --first-parent main`. A deploy refuses a commit that is not on the branch of the environment.
+- **A rollback** with the `Operations` workflow is for emergencies, because Git does not know about it. Revert the change on `main` as well. When a deploy fails, the site stays on the release before, although `main` has moved on. The daily `Watchdog` run fails as long as a site does not serve what is on its branch.
+
+`init` sets this up on GitHub when the [gh](https://cli.github.com/) tool is signed in as an administrator of the repository and both branches exist there:
+
+- Neither branch can be deleted or force-pushed.
+- `main` changes only through pull requests, with a merge commit. No approval is needed, so one person can work alone. Nobody can push to it directly.
+- `dev` becomes the default branch, so that new pull requests go there. GitHub then runs the scheduled workflows from `dev`.
+
+It adds what is missing and leaves existing rules alone. The daily `Watchdog` run checks the protection and fails when some of it is missing. Do not make status checks required on `main`: the pull requests of the automatic updates have none of their own and could not be merged.
+
+A project that was set up earlier keeps deploying the way it did. To change it: put `branch: main` and `branch: dev` under the environments in `active-drupal.yml`, take over the new `deploy.yml`, `ci.yml`, `operations.yml` and `watchdog.yml` from `templates/project/.github/workflows`, merge that into `main`, which deploys production, create `dev` from `main`, and run `init` again for the settings on GitHub.
+
 ### Automatic updates
 
 `init` adds the `Updates` workflow, a starter set of Playwright tests in `tests/playwright` and this setting:
@@ -61,9 +86,9 @@ What happens depends on the kind of update:
 
 | Updates | What happens |
 |---|---|
-| Security and minor, together | One pull request, merged and deployed when the tests pass. New minor versions of Drupal core are part of it. |
+| Security and minor, together | One pull request to `main`, merged and deployed to production when the tests pass, then merged into `dev`. New minor versions of Drupal core are part of it. |
 | Security only | When the updates together fail, the packages with a known vulnerability are tried on their own, so that nothing else holds back a fix. |
-| Major | A pull request of its own, with the test results and a preview. Only a person merges it. When an installed package does not allow the new version, an issue names it. `major: false` turns this off. |
+| Major | A pull request of its own to `dev`, with the test results and a preview. Only a person merges it. When an installed package does not allow the new version, an issue names it. `major: false` turns this off. |
 
 There are two schedules, both in `.github/workflows/updates.yml`:
 
@@ -76,14 +101,14 @@ There are two schedules, both in `.github/workflows/updates.yml`:
 - Major means a new major version of a package that `composer.json` asks for. Libraries that only come along with one move as far as it allows.
 - GitHub holds the other workflows of a major pull request until you approve them. The `Updates` workflow has tested it already, so there is no need to.
 - To try a major pull request again, delete its branch. Once you push a commit to it, the daily run leaves it alone.
-- A deploy ships everything on the main branch, not only the updates. Use `deploy: ['dev']` to keep going live by hand.
+- Nothing unfinished goes live with an update, because it starts from `main`. It does not pass through the development site first: the tests decide, and a deploy that fails its check is rolled back. With `deploy: ['dev']` updates go to `dev` instead and wait for the next release, security fixes too.
 - A known vulnerability without a fixed release does not hold back other updates. An update that would bring in a new one is refused.
 
 A project that was set up earlier gets nothing until it runs `init` again, which adds the missing files, and adds the setting itself. The job in `.github/workflows/updates.yml` has to grant `issues: write`; without it the workflow does not start. To run the browser tests on every pull request, it also sets `browser-tests: true` in `.github/workflows/ci.yml`.
 
 ### Checks in DDEV and visual comparison
 
-The checks of a pull request run in DDEV on GitHub. When the workflow gets the deploy secrets, the browser tests run on the database of the development site, brought up to date with `drush deploy`; without them, for example for a fork, they run on a freshly installed site.
+The checks of a pull request run in DDEV on GitHub. When the workflow gets the deploy secrets, the browser tests run on the database of the development site, brought up to date with `drush deploy`; without them, for example for a fork, they run on a freshly installed site. Pull requests to the branch of production (releases, hotfixes and automatic updates) use the sanitized copy of production instead.
 
 ```yaml
 deploy:
@@ -96,7 +121,8 @@ visual:
 
 | What | Is compared with |
 |---|---|
-| A pull request, in DDEV | the development site, on the same data |
+| A pull request to `dev`, in DDEV | the development site, on the same data |
+| A pull request to `main`, in DDEV | `main` without the change, also in DDEV and on the same data |
 | Development after a deploy | development right before it, after the refresh from production |
 | Production after a deploy | production right before it |
 

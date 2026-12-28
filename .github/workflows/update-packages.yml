@@ -64,9 +64,6 @@ on:
       lock:
         description: Checksum of the updated composer.lock.
         value: ${{ jobs.prepare.outputs.lock }}
-      deploy:
-        description: Environments to deploy a merge to, as a JSON list.
-        value: ${{ jobs.prepare.outputs.deploy }}
       previews:
         description: Whether the project has previews.
         value: ${{ jobs.prepare.outputs.previews }}
@@ -90,7 +87,6 @@ jobs:
       contents: read
     outputs:
       auto-merge: ${{ steps.settings.outputs.auto-merge }}
-      deploy: ${{ steps.settings.outputs.deploy }}
       browser-tests: ${{ steps.settings.outputs.browser-tests }}
       base: ${{ steps.settings.outputs.base }}
       changed: ${{ steps.changes.outputs.changed }}
@@ -177,7 +173,6 @@ jobs:
           {
             echo "active=$active"
             echo "auto-merge=$auto_merge"
-            echo "deploy=$(jq -c '.updates.deploy' "$RUNNER_TEMP/plan.json")"
             echo "previews=$(jq -r '.previews.enabled' "$RUNNER_TEMP/plan.json")"
             echo "browser-tests=$browser_tests"
             echo "base=$(git rev-parse HEAD)"
@@ -452,6 +447,7 @@ jobs:
       fail-on-advisories: false
       # Nobody looks at these before they are merged, so an update that changes a page waits for
       # a person. A person decides about major versions anyway.
+      target-branch: ${{ inputs.branch }}
       visual-differences: ${{ inputs.kind == 'major' && 'warn' || 'fail' }}
       artifact-suffix: -${{ inputs.kind }}
       toolkit-ref: ${{ inputs.toolkit-ref }}
