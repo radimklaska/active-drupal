@@ -1,0 +1,50 @@
+# Checks the links of the wiki pages and the README: when they change, and once a week,
+# because the other end of a link changes too.
+name: Links
+
+on:
+  pull_request:
+    paths:
+      - wiki/**
+      - README.md
+      - scripts/check-links.sh
+      - .github/workflows/links.yml
+  schedule:
+    - cron: '20 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: links-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  links:
+    name: Links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned link checker
+        env:
+          LYCHEE_VERSION: '0.25.0'
+          LYCHEE_SHA256: 740b9737c542a8fb3f78e1c56542b72963b510c7183c2af15730d6f050d6481f
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/lychee.tar.gz" \
+            "https://github.com/lycheeverse/lychee/releases/download/lychee-v${LYCHEE_VERSION}/lychee-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${LYCHEE_SHA256}  $RUNNER_TEMP/lychee.tar.gz" | sha256sum --check
+          mkdir -p "$HOME/.local/bin"
+          tar --extract --gzip --file "$RUNNER_TEMP/lychee.tar.gz" --directory "$HOME/.local/bin" --strip-components 1 lychee-x86_64-unknown-linux-gnu/lychee
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Check the links
+        env:
+          # Only raises the limit of requests to GitHub.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/check-links.sh

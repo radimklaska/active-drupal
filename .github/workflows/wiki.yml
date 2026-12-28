@@ -1,0 +1,59 @@
+# Publishes the directory "wiki" to the wiki of this repository. The directory is the
+# source: what somebody edits on the wiki itself is replaced by the next run, and stays
+# in the history of the wiki.
+name: Wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - wiki/**
+      - .github/workflows/wiki.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # The wiki is a Git repository of its own, and this permission covers it.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Publish the pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WIKI_URL: ${{ github.server_url }}/${{ github.repository }}.wiki.git
+        run: |
+          set -euo pipefail
+          test -f wiki/Home.md
+          target="$RUNNER_TEMP/wiki"
+          # shellcheck disable=SC2016 # Git runs the helper, which reads the token then.
+          git config --global credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+          git clone --quiet --depth 1 "$WIKI_URL" "$target"
+          git -C "$target" rm --quiet -r .
+          mkdir -p "$target"
+          cp -R wiki/. "$target/"
+          git -C "$target" add --all
+          if git -C "$target" diff --cached --quiet; then
+            echo "The wiki is up to date."
+            exit 0
+          fi
+          git -C "$target" diff --cached --stat
+          git -C "$target" \
+            -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet --message "Publish the pages of ${GITHUB_SHA:0:7}"
+          git -C "$target" push --quiet origin HEAD
