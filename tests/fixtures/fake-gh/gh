@@ -1,0 +1,77 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * Stands in for "gh api" with the few calls runner-record.sh makes. The
+ * deployments are kept in the file FAKE_GH_STORE, oldest first.
+ */
+
+declare(strict_types=1);
+
+$store = (string) getenv('FAKE_GH_STORE');
+$deployments = is_file($store) ? json_decode((string) file_get_contents($store), true) : [];
+$arguments = array_slice($argv, 2);
+$path = '';
+$fields = [];
+$jq = null;
+$input = null;
+$method = null;
+while ($arguments !== []) {
+    $argument = array_shift($arguments);
+    switch ($argument) {
+        case '--method': $method = array_shift($arguments); break;
+        case '--jq': $jq = array_shift($arguments); break;
+        case '--input': array_shift($arguments); $input = json_decode((string) stream_get_contents(STDIN), true); break;
+        case '-f': [$key, $value] = explode('=', (string) array_shift($arguments), 2); $fields[$key] = $value; break;
+        default: $path = $argument;
+    }
+}
+$method ??= $fields !== [] || $input !== null ? 'POST' : 'GET';
+$path = preg_replace('~^repos/example/site/~', '', explode('?', $path)[0]);
+
+if (getenv('FAKE_GH_FORBIDDEN') && $method === 'POST') {
+    fwrite(STDERR, "gh: Resource not accessible by integration (HTTP 403)\n");
+    exit(1);
+}
+if ($path === 'deployments' && $method === 'GET') {
+    $answer = array_values(array_filter(
+        array_reverse($deployments),
+        static fn (array $item): bool => !isset($fields['environment']) || $item['environment'] === $fields['environment']
+    ));
+} elseif ($path === 'deployments') {
+    $id = count($deployments) + 1;
+    $deployments[] = ['id' => $id, 'state' => null] + $input;
+    $answer = ['id' => $id];
+} elseif (preg_match('~^deployments/(\d+)/statuses$~', $path, $matches) === 1) {
+    $index = (int) $matches[1] - 1;
+    if ($method === 'GET') {
+        $answer = $deployments[$index]['state'] === null ? [] : [['state' => $deployments[$index]['state']]];
+    } else {
+        // Unlike GitHub, no older deployment becomes inactive by itself: that is so for production.
+        $deployments[$index]['state'] = $fields['state'];
+        if (isset($fields['environment_url'])) {
+            $deployments[$index]['url'] = $fields['environment_url'];
+        }
+        $answer = [];
+    }
+} elseif (preg_match('~^commits/([0-9a-f]+)$~', $path, $matches) === 1) {
+    $merge = $matches[1] === 'aaaaaaa';
+    $answer = [
+        'sha' => str_pad($matches[1], 40, '0'),
+        'commit' => ['message' => $merge ? 'Merge ' . str_repeat('c', 40) . ' into ' . str_repeat('b', 40) : 'A change'],
+        'parents' => $merge ? [['sha' => str_repeat('b', 40)], ['sha' => str_repeat('c', 40)]] : [['sha' => str_repeat('b', 40)]],
+    ];
+} else {
+    fwrite(STDERR, "gh: Not Found (HTTP 404)\n");
+    exit(1);
+}
+file_put_contents($store, json_encode($deployments));
+$json = (string) json_encode($answer);
+if ($jq === null) {
+    echo $json;
+    exit(0);
+}
+$process = proc_open(['jq', '-r', $jq], [['pipe', 'r'], STDOUT, STDERR], $pipes);
+fwrite($pipes[0], $json);
+fclose($pipes[0]);
+exit(proc_close($process));

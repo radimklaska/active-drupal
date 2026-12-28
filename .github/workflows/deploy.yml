@@ -77,9 +77,7 @@ on:
         description: Id of the release that went live.
         value: ${{ jobs.deploy.outputs.release }}
 
-permissions:
-  contents: read
-
+# No permissions here: they would also limit the job "record", see there.
 jobs:
   build:
     name: Build
@@ -156,6 +154,7 @@ jobs:
     outputs:
       url: ${{ steps.deploy.outputs.url }}
       release: ${{ steps.deploy.outputs.release }}
+      live: ${{ steps.deploy.outputs.live }}
     steps:
       - name: Get the deploy scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -265,3 +264,31 @@ jobs:
         run: |
           echo "::error::The release is live, but its pages look different or could not be compared. See the visual-report attached to this run, and the Operations workflow for a rollback."
           exit 1
+
+  # The overview on the Deployments page of the repository. This job has the
+  # permissions of the calling job, which has to grant "deployments: write" for
+  # it. Without that it only says so. It holds no secret of the host.
+  record:
+    name: Update the overview
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.outputs.live != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The deploy counts, not the note about it.
+    continue-on-error: true
+    steps:
+      - name: Get the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: radimklaska/active-drupal
+          ref: ${{ inputs.toolkit-ref }}
+          path: toolkit
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Record what is live
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIVE: ${{ needs.deploy.outputs.live }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: toolkit/scripts/runner-record.sh
