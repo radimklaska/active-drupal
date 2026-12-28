@@ -140,28 +140,32 @@ jobs:
         if: ${{ inputs.install-test }}
         run: |
           set -euo pipefail
+          # Drush 15 runs as "dr" with other options; the toolkit translates.
+          drush() {
+            if [ -f vendor/drush/drush/drush.php ]; then vendor/bin/drush "$@"; else vendor/bin/active-drupal drush:local -- "$@"; fi
+          }
           # The same steps as on the host: install, take the identity of the exported
           # configuration, apply the release, import once more for Configuration Split.
           mapfile -t arguments < <(jq -r '.install.arguments[]' "$RUNNER_TEMP/plan.json")
           # The browser tests sign in with this password.
           password="$(openssl rand -hex 16)"
           printf '%s' "$password" > "$RUNNER_TEMP/admin-password"
-          vendor/bin/drush site:install "${arguments[@]}" --yes \
+          drush site:install "${arguments[@]}" --yes \
             --db-url=mysql://drupal:drupal@127.0.0.1:3306/drupal --account-name=admin --account-pass="$password"
-          vendor/bin/drush php:script vendor/radimklaska/active-drupal/drupal/align-site-uuid.php
-          vendor/bin/drush deploy --yes
-          vendor/bin/drush config:import --yes
+          drush php:script vendor/radimklaska/active-drupal/drupal/align-site-uuid.php
+          drush deploy --yes
+          drush config:import --yes
           while IFS= read -r step; do
             mapfile -t words < <(jq -r '.[]' <<< "$step")
             echo "After install: drush ${words[*]}"
-            vendor/bin/drush "${words[@]}"
+            drush "${words[@]}"
           done < <(jq -c '.install.post[]' "$RUNNER_TEMP/plan.json")
-          vendor/bin/drush status --fields=drupal-version,bootstrap,db-status
+          drush status
           # After a clean install nothing may differ from the exported configuration.
-          differences="$(vendor/bin/drush config:status --format=list 2>/dev/null || true)"
+          differences="$(drush config:status --format=json | jq -r 'keys[]')"
           if [ -n "$differences" ]; then
             echo "::error::The active configuration differs from config/sync after an install. Export the configuration again."
-            vendor/bin/drush config:status
+            drush config:status
             exit 1
           fi
 

@@ -62,7 +62,7 @@ final class Releases
             return [sprintf('Release directory %s does not exist.', $directory)];
         }
         $problems = [];
-        foreach (['vendor/autoload.php', 'web/index.php', 'web/core/lib/Drupal.php', 'vendor/bin/drush'] as $required) {
+        foreach (['vendor/autoload.php', 'web/index.php', 'web/core/lib/Drupal.php'] as $required) {
             if (!file_exists($directory . '/' . $required)) {
                 $problems[] = sprintf('Release %s is incomplete: %s is missing.', $release, $required);
             }
