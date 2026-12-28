@@ -9,6 +9,9 @@ use ActiveDrupal\Host\ShellResult;
 
 /**
  * Runs Drush from a given release against a given environment.
+ *
+ * Callers use the commands and options of Drush 13. Drush 15 has no program of its own:
+ * it adds commands to "dr", which belongs to Drupal core. This class translates.
  */
 class Drush
 {
@@ -21,12 +24,13 @@ class Drush
     }
 
     /**
+     * @param string|null $envFile settings of the environment; without them the site uses its own settings.php
      * @param list<string> $arguments
      * @param array<string, string> $env extra environment variables, the place for values that must not be arguments
      */
     public function run(
         string $releaseDir,
-        string $envFile,
+        ?string $envFile,
         ?string $uri,
         array $arguments,
         bool $stream = true,
@@ -38,12 +42,13 @@ class Drush
     }
 
     /**
+     * @param string|null $envFile settings of the environment; without them the site uses its own settings.php
      * @param list<string> $arguments
      * @param array<string, string> $env extra environment variables, the place for values that must not be arguments
      */
     public function mustRun(
         string $releaseDir,
-        string $envFile,
+        ?string $envFile,
         ?string $uri,
         array $arguments,
         bool $stream = true,
@@ -61,7 +66,11 @@ class Drush
      */
     private function command(string $releaseDir, ?string $uri, array $arguments): array
     {
-        $command = [$this->php, $this->launcher($releaseDir), '--root=' . $releaseDir . '/web', '--no-interaction'];
+        $launcher = $this->launcher($releaseDir);
+        if (basename($launcher) === 'dr') {
+            return $this->commandForDr($launcher, $releaseDir, $uri, $arguments);
+        }
+        $command = [$this->php, $launcher, '--root=' . $releaseDir . '/web', '--no-interaction'];
         if ($uri !== null) {
             $command[] = '--uri=' . $uri;
         }
@@ -70,27 +79,86 @@ class Drush
     }
 
     /**
+     * @param list<string> $arguments
+     *
+     * @return list<string>
+     */
+    private function commandForDr(string $launcher, string $releaseDir, ?string $uri, array $arguments): array
+    {
+        $translated = [];
+        foreach ($arguments as $argument) {
+            if (in_array($argument, ['--yes', '-y'], true) || str_starts_with($argument, '--root=')) {
+                // Many commands refuse "--yes" now. "--no-interaction" gives the same answer.
+                continue;
+            }
+            $translated[] = str_starts_with($argument, '--uri=') ? '--url=' . substr($argument, 6) : $argument;
+        }
+        if (in_array($translated[0] ?? '', ['site:install', 'site-install', 'si'], true)) {
+            // Gone from Drush, and "dr install" knows neither exported configuration nor the database of settings.php.
+            return array_merge(
+                [$this->php, dirname(__DIR__, 2) . '/drupal/install-site.php', '--root=' . $releaseDir . '/web'],
+                $uri === null ? [] : ['--url=' . $uri],
+                array_slice($translated, 1),
+            );
+        }
+        $script = $translated[1] ?? '';
+        if (in_array($translated[0] ?? '', ['php:script', 'scr'], true) && !str_starts_with($script, '/') && is_file($releaseDir . '/' . $script)) {
+            // "dr" works from the web root, so a path relative to the project would lead nowhere.
+            $translated[1] = $releaseDir . '/' . $script;
+        }
+
+        return array_merge([$this->php, $launcher, '--no-interaction'], $uri === null ? [] : ['--url=' . $uri], $translated);
+    }
+
+    /**
      * The PHP file that starts Drush.
      *
-     * Composer puts a shell script at vendor/bin/drush, which the chosen PHP cannot run.
+     * Composer puts a shell script at vendor/bin/drush, which the chosen PHP cannot run: it
+     * would print the script and report success. So nothing but a PHP file is accepted.
      */
     private function launcher(string $releaseDir): string
     {
-        foreach (['/vendor/bin/drush.php', '/vendor/drush/drush/drush.php', '/vendor/bin/drush'] as $candidate) {
-            if (is_file($releaseDir . $candidate)) {
-                return $releaseDir . $candidate;
+        $candidates = ['/vendor/bin/drush.php', '/vendor/drush/drush/drush.php', '/vendor/bin/drush'];
+        if (is_dir($releaseDir . '/vendor/drush/drush')) {
+            // Drupal core has "dr" with every Drush, so it comes last. Alone it lacks most commands.
+            $candidates[] = '/vendor/bin/dr';
+        }
+        foreach ($candidates as $candidate) {
+            $file = $releaseDir . $candidate;
+            if (is_file($file) && str_contains((string) file_get_contents($file, false, null, 0, 200), '<?php')) {
+                return $file;
             }
         }
 
-        throw new \RuntimeException('Drush is not part of this release. Add it to the project: composer require drush/drush');
+        throw new \RuntimeException('This release has no Drush that can be run. Add it to the project: composer require drush/drush');
+    }
+
+    /**
+     * Why Drush cannot work in a release, or null when it can.
+     */
+    public function problem(string $releaseDir): ?string
+    {
+        try {
+            $launcher = $this->launcher($releaseDir);
+        } catch (\RuntimeException $e) {
+            return $e->getMessage();
+        }
+        if (basename($launcher) === 'dr' && !is_file($releaseDir . '/vendor/autoload_runtime.php')) {
+            return 'vendor/autoload_runtime.php is missing, and "dr" needs it. Allow the Composer plugin symfony/runtime in composer.json (config.allow-plugins).';
+        }
+
+        return null;
     }
 
     /**
      * @return array<string, string>
      */
-    private function environment(string $envFile): array
+    private function environment(?string $envFile): array
     {
-        $environment = ['ACTIVE_DRUPAL_ENV_FILE' => $envFile, 'COLUMNS' => '160'];
+        $environment = ['COLUMNS' => '160'];
+        if ($envFile !== null) {
+            $environment['ACTIVE_DRUPAL_ENV_FILE'] = $envFile;
+        }
         $path = $this->pathWithPhp();
         if ($path !== null) {
             $environment['PATH'] = $path;

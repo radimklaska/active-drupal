@@ -69,6 +69,9 @@ final class Deployer
             $database = $context->database($env);
             $database->waitUntilReachable($db);
             $drush = $context->drush($config);
+            if (($problem = $drush->problem($releaseDir)) !== null) {
+                throw new DeployFailedException($problem);
+            }
             $envFile = $layout->envFile($env);
             $previous = $releases->current($env);
             $state = $context->state($env);

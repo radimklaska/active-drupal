@@ -317,24 +317,25 @@ jobs:
         if: ${{ inputs.install-test }}
         run: |
           set -euo pipefail
+          drush() { "$TOOLKIT/scripts/ddev-drush.sh" "$@"; }
           # The same steps as on the host: install, take the identity of the exported
           # configuration, apply the release, import once more for Configuration Split.
           mapfile -t arguments < <(jq -r '.install.arguments[]' "$RUNNER_TEMP/plan.json")
-          ddev drush site:install "${arguments[@]}" --yes --account-name=admin
-          ddev drush php:script "$TOOLKIT/drupal/align-site-uuid.php"
-          ddev drush deploy --yes
-          ddev drush config:import --yes
+          drush site:install "${arguments[@]}" --yes --account-name=admin
+          drush php:script "$TOOLKIT/drupal/align-site-uuid.php"
+          drush deploy --yes
+          drush config:import --yes
           while IFS= read -r step; do
             mapfile -t words < <(jq -r '.[]' <<< "$step")
             echo "After install: drush ${words[*]}"
-            ddev drush "${words[@]}" < /dev/null
+            drush "${words[@]}" < /dev/null
           done < <(jq -c '.install.post[]' "$RUNNER_TEMP/plan.json")
-          ddev drush status --fields=drupal-version,bootstrap,db-status
+          drush status
           # After a clean install nothing may differ from the exported configuration.
-          differences="$(ddev drush config:status --format=list 2>/dev/null || true)"
+          differences="$(drush config:status --format=json | jq -r 'keys[]')"
           if [ -n "$differences" ]; then
             echo "::error::The active configuration differs from config/sync after an install. Export the configuration again."
-            ddev drush config:status
+            drush config:status
             exit 1
           fi
 
@@ -346,7 +347,7 @@ jobs:
           ddev import-db --file="$RUNNER_TEMP/development/development.sql.gz"
           rm "$RUNNER_TEMP/development/development.sql.gz"
           # What a deploy of this change does to the development site.
-          ddev drush deploy --yes
+          "$TOOLKIT/scripts/ddev-drush.sh" deploy --yes
 
       - name: Set up Node.js
         if: ${{ inputs.browser-tests }}
@@ -408,7 +409,7 @@ jobs:
             ddev logs --tail 50
             exit 1
           fi
-          login="$(ddev drush php:script "$TOOLKIT/drupal/test-login.php" | tail -n 1)"
+          login="$("$TOOLKIT/scripts/ddev-drush.sh" php:script "$TOOLKIT/drupal/test-login.php" | tail -n 1)"
           DRUPAL_ADMIN_USER="$(jq -r .name <<< "$login")"
           DRUPAL_ADMIN_PASSWORD="$(jq -r .password <<< "$login")"
           export DRUPAL_ADMIN_USER DRUPAL_ADMIN_PASSWORD
