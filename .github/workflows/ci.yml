@@ -1,14 +1,22 @@
-# Checks a Drupal project that uses active-drupal: Composer files, PHP syntax,
-# the active-drupal configuration and, optionally, that the site installs from
-# its exported configuration and passes its Playwright tests. Needs no secrets, so it is safe for pull requests
-# from forks.
+# Checks a Drupal project that uses active-drupal, in DDEV: Composer files, PHP
+# syntax, the active-drupal configuration and, optionally, that the site
+# installs from its exported configuration, passes its Playwright tests and
+# looks like the development site.
+#
+# It works without secrets, so it is safe for pull requests from forks. With the
+# deploy secrets the tests run on the database of the development environment,
+# and with "visual" turned on in active-drupal.yml the pages are compared with it.
+#
+# The first job holds the SSH key and runs only the scripts of this toolkit. The
+# second one runs the project's code; it gets no more than PREVIEW_AUTH, to open
+# the data it was handed.
 name: Project checks
 
 on:
   workflow_call:
     inputs:
       php-version:
-        description: PHP version to check with. Use the version the host runs.
+        description: PHP version to check with, instead of the one in .ddev/config.yaml. Use the version the host runs.
         type: string
         default: '8.4'
       ref:
@@ -43,64 +51,241 @@ on:
         description: Space-separated directories with the project's own PHP code.
         type: string
         default: 'web/modules/custom web/themes/custom web/profiles/custom scripts'
+      visual-differences:
+        description: 'What to do when pages look different from the development site: warn or fail.'
+        type: string
+        default: warn
+      ddev-version:
+        description: Version of DDEV, for example 1.25.6, or "latest".
+        type: string
+        default: '1.25.6'
+      toolkit-ref:
+        description: Branch, tag or commit of radimklaska/active-drupal to use. Use the ref you call this workflow with.
+        type: string
+        default: main
+    secrets:
+      DEPLOY_SSH_HOST:
+        required: false
+      DEPLOY_SSH_USER:
+        required: false
+      DEPLOY_SSH_KEY:
+        required: false
+      DEPLOY_SSH_KNOWN_HOSTS:
+        required: false
+      DEPLOY_SSH_PORT:
+        required: false
+      PREVIEW_AUTH:
+        required: false
 
 permissions:
   contents: read
 
 jobs:
+  development:
+    name: Data and pictures of the development site
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      data: ${{ steps.data.outputs.available }}
+      pictures: ${{ steps.pictures.outputs.pictures }}
+    steps:
+      - name: See what this run may use
+        id: access
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+          INSTALL_TEST: ${{ inputs.install-test }}
+        run: |
+          if [ "$INSTALL_TEST" != true ]; then
+            echo "No site is installed in this run."
+          elif [ -z "$KEY" ] || [ -z "$PREVIEW_AUTH" ]; then
+            # The data is handed over in an encrypted artifact; PREVIEW_AUTH is its password.
+            echo "::notice::This run has no DEPLOY_SSH_KEY or no PREVIEW_AUTH, so the checks use a freshly installed site and compare no pictures."
+          else
+            echo "granted=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Read the project configuration
+        if: ${{ steps.access.outputs.granted == 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          sparse-checkout: ${{ inputs.working-directory == '.' && 'active-drupal.yml' || format('{0}/active-drupal.yml', inputs.working-directory) }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Get the toolkit
+        if: ${{ steps.access.outputs.granted == 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: radimklaska/active-drupal
+          ref: ${{ inputs.toolkit-ref }}
+          path: .active-drupal-toolkit
+          persist-credentials: false
+
+      - name: Describe the development environment
+        id: plan
+        if: ${{ steps.access.outputs.granted == 'true' }}
+        env:
+          ACTIVE_DRUPAL_PROJECT_DIR: ${{ github.workspace }}/${{ inputs.working-directory }}
+        run: |
+          set -euo pipefail
+          composer install --no-dev --no-interaction --no-progress --no-scripts --no-plugins --working-dir=.active-drupal-toolkit
+          environment="$(php .active-drupal-toolkit/bin/active-drupal release:plan | jq -r '.development // empty')"
+          if [ -z "$environment" ]; then
+            echo "The project has no development environment."
+            exit 0
+          fi
+          php .active-drupal-toolkit/bin/active-drupal release:plan "$environment" > "$RUNNER_TEMP/plan.json"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "visual=$(jq -r '.visual.enabled' "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the database
+        id: data
+        if: ${{ steps.plan.outputs.found == 'true' }}
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+        run: |
+          set -euo pipefail
+          dump="$RUNNER_TEMP/development.sql.gz"
+          .active-drupal-toolkit/scripts/runner-export.sh "$RUNNER_TEMP/plan.json" "$dump"
+          if [ -f "$dump" ]; then
+            # Everybody who can read the repository can download its artifacts.
+            openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:PREVIEW_AUTH -in "$dump" -out "$dump.enc"
+            rm "$dump"
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Hand over the database
+        if: ${{ steps.data.outputs.available == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: development-database
+          path: ${{ runner.temp }}/development.sql.gz.enc
+          retention-days: 1
+          if-no-files-found: error
+
+      # Without the same data on both sides the pictures would differ for no reason.
+      - name: Set up Node.js
+        if: ${{ steps.plan.outputs.visual == 'true' && steps.data.outputs.available == 'true' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Take pictures of the development site
+        id: pictures
+        if: ${{ steps.plan.outputs.visual == 'true' && steps.data.outputs.available == 'true' }}
+        env:
+          PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+          VISUAL_OUTPUT: ${{ runner.temp }}/visual
+        run: |
+          set -euo pipefail
+          (unset PREVIEW_AUTH; .active-drupal-toolkit/scripts/runner-visual.sh prepare)
+          .active-drupal-toolkit/scripts/runner-visual.sh take "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/pictures"
+
+      - name: Hand over the pictures
+        if: ${{ (steps.pictures.outputs.pictures || '0') != '0' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: development-pictures
+          path: ${{ runner.temp }}/pictures
+          retention-days: 1
+          if-no-files-found: error
+
   checks:
     name: Checks
+    needs: development
+    # The development site is a help, not a condition: without it a freshly installed site is tested.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}
-    services:
-      database:
-        image: mariadb:11.4
-        env:
-          MARIADB_DATABASE: drupal
-          MARIADB_USER: drupal
-          MARIADB_PASSWORD: drupal
-          MARIADB_ROOT_PASSWORD: root
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DDEV_NONINTERACTIVE: 'true'
+      TOOLKIT: .active-drupal-toolkit
     steps:
+      - name: Refuse browser tests without a site to test
+        if: ${{ inputs.browser-tests && !inputs.install-test }}
+        run: |
+          echo "::error::browser-tests needs install-test: the tests run against the installed site."
+          exit 1
+
+      - name: Get the database of the development site
+        if: ${{ needs.development.outputs.data == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: development-database
+          path: ${{ runner.temp }}/development
+
+      # Before any code of the project runs. No later step gets the password.
+      - name: Open the database of the development site
+        if: ${{ needs.development.outputs.data == 'true' }}
+        working-directory: ${{ runner.temp }}/development
+        env:
+          PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+        run: |
+          set -euo pipefail
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:PREVIEW_AUTH -in development.sql.gz.enc -out development.sql.gz
+          gzip --test development.sql.gz
+
       - name: Check out the project
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
-      - name: Set up PHP
-        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+      - name: Get the toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          php-version: ${{ inputs.php-version }}
-          tools: composer:v2
-          coverage: none
-
-      - name: Validate the Composer files
-        run: composer validate --no-check-publish
-
-      - name: Find the Composer cache
-        id: composer-cache
-        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+          repository: radimklaska/active-drupal
+          ref: ${{ inputs.toolkit-ref }}
+          path: ${{ inputs.working-directory }}/.active-drupal-toolkit
+          persist-credentials: false
 
       - name: Cache Composer downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.composer-cache.outputs.dir }}
-          key: composer-${{ runner.os }}-${{ inputs.php-version }}-${{ hashFiles(format('{0}/composer.lock', inputs.working-directory)) }}
-          restore-keys: composer-${{ runner.os }}-${{ inputs.php-version }}-
+          path: ${{ inputs.working-directory }}/.ddev/.composer-cache
+          key: composer-ddev-${{ inputs.php-version }}-${{ hashFiles(format('{0}/composer.lock', inputs.working-directory)) }}
+          restore-keys: composer-ddev-${{ inputs.php-version }}-
+
+      - name: Install DDEV
+        uses: ddev/github-action-setup-ddev@3f54a5a1f9d5113d28f9e8abc49997714a892c04 # v1.9.0
+        with:
+          version: ${{ inputs.ddev-version }}
+          autostart: false
+
+      - name: Start the site in DDEV
+        env:
+          PHP_VERSION: ${{ inputs.php-version }}
+        run: |
+          set -euo pipefail
+          if [ ! -f .ddev/config.yaml ]; then
+            ddev config --project-name=checks --project-type=drupal11 --docroot=web --database=mariadb:11.4
+          fi
+          mkdir -p .ddev/.composer-cache
+          printf 'php_version: "%s"\nweb_environment:\n  - COMPOSER_CACHE_DIR=/var/www/html/.ddev/.composer-cache\n' "$PHP_VERSION" > .ddev/config.ci.yaml
+          ddev start -y
+          echo "SITE_URL=$(ddev describe -j | jq -r 'select(.raw) | .raw.httpurl')" >> "$GITHUB_ENV"
+
+      - name: Validate the Composer files
+        run: ddev composer validate --no-check-publish
 
       - name: Install dependencies
         id: dependencies
-        run: composer install --no-dev --prefer-dist --no-interaction --no-progress
+        run: ddev composer install --no-dev --prefer-dist --no-interaction --no-progress
 
       - name: Check PHP syntax of the project's own code
         env:
@@ -111,7 +296,7 @@ jobs:
           for path in $LINT_PATHS; do
             [ -d "$path" ] || continue
             while IFS= read -r -d '' file; do
-              php -l "$file" > /dev/null || status=1
+              ddev exec --raw -- php -l "$file" < /dev/null > /dev/null || status=1
             done < <(find "$path" -type f \( -name '*.php' -o -name '*.module' -o -name '*.inc' -o -name '*.install' -o -name '*.theme' -o -name '*.profile' \) -print0)
           done
           exit "$status"
@@ -120,50 +305,51 @@ jobs:
         run: |
           set -euo pipefail
           # Every declared environment must resolve; a preview name too, when previews are on.
-          vendor/bin/active-drupal release:plan --commit="$(git rev-parse HEAD)" > "$RUNNER_TEMP/plan.json"
+          ddev exec --raw -- vendor/bin/active-drupal release:plan --commit="$(git rev-parse HEAD)" > "$RUNNER_TEMP/plan.json"
           jq '{project, environment, url, php, database: .database.provision, previews}' "$RUNNER_TEMP/plan.json"
           if [ "$(jq -r '.previews.enabled' "$RUNNER_TEMP/plan.json")" = true ]; then
-            vendor/bin/active-drupal release:plan pr-1 > /dev/null
+            ddev exec --raw -- vendor/bin/active-drupal release:plan pr-1 > /dev/null
           fi
           grep -q 'active-drupal/drupal/settings.php' web/sites/default/settings.php \
             || { echo "::error::web/sites/default/settings.php does not include the active-drupal settings."; exit 1; }
           grep -q 'active-drupal release handover' web/index.php \
             || { echo "::error::web/index.php lacks the release handover block. Add radimklaska/active-drupal to extra.drupal-scaffold.allowed-packages."; exit 1; }
 
-      - name: Refuse browser tests without a site to test
-        if: ${{ inputs.browser-tests && !inputs.install-test }}
-        run: |
-          echo "::error::browser-tests needs install-test: the tests run against the installed site."
-          exit 1
-
       - name: Install the site the way a new environment is installed
+        id: site
         if: ${{ inputs.install-test }}
         run: |
           set -euo pipefail
           # The same steps as on the host: install, take the identity of the exported
           # configuration, apply the release, import once more for Configuration Split.
           mapfile -t arguments < <(jq -r '.install.arguments[]' "$RUNNER_TEMP/plan.json")
-          # The browser tests sign in with this password.
-          password="$(openssl rand -hex 16)"
-          printf '%s' "$password" > "$RUNNER_TEMP/admin-password"
-          vendor/bin/drush site:install "${arguments[@]}" --yes \
-            --db-url=mysql://drupal:drupal@127.0.0.1:3306/drupal --account-name=admin --account-pass="$password"
-          vendor/bin/drush php:script vendor/radimklaska/active-drupal/drupal/align-site-uuid.php
-          vendor/bin/drush deploy --yes
-          vendor/bin/drush config:import --yes
+          ddev drush site:install "${arguments[@]}" --yes --account-name=admin
+          ddev drush php:script "$TOOLKIT/drupal/align-site-uuid.php"
+          ddev drush deploy --yes
+          ddev drush config:import --yes
           while IFS= read -r step; do
             mapfile -t words < <(jq -r '.[]' <<< "$step")
             echo "After install: drush ${words[*]}"
-            vendor/bin/drush "${words[@]}"
+            ddev drush "${words[@]}" < /dev/null
           done < <(jq -c '.install.post[]' "$RUNNER_TEMP/plan.json")
-          vendor/bin/drush status --fields=drupal-version,bootstrap,db-status
+          ddev drush status --fields=drupal-version,bootstrap,db-status
           # After a clean install nothing may differ from the exported configuration.
-          differences="$(vendor/bin/drush config:status --format=list 2>/dev/null || true)"
+          differences="$(ddev drush config:status --format=list 2>/dev/null || true)"
           if [ -n "$differences" ]; then
             echo "::error::The active configuration differs from config/sync after an install. Export the configuration again."
-            vendor/bin/drush config:status
+            ddev drush config:status
             exit 1
           fi
+
+      - name: Load the data of the development site
+        id: data
+        if: ${{ inputs.install-test && needs.development.outputs.data == 'true' }}
+        run: |
+          set -euo pipefail
+          ddev import-db --file="$RUNNER_TEMP/development/development.sql.gz"
+          rm "$RUNNER_TEMP/development/development.sql.gz"
+          # What a deploy of this change does to the development site.
+          ddev drush deploy --yes
 
       - name: Set up Node.js
         if: ${{ inputs.browser-tests }}
@@ -172,7 +358,38 @@ jobs:
           node-version: '24'
           package-manager-cache: false
 
-      - name: Install Playwright
+      # Before the browser tests, which write and delete content.
+      - name: Get the pictures of the development site
+        if: ${{ steps.data.outcome == 'success' && (needs.development.outputs.pictures || '0') != '0' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: development-pictures
+          path: ${{ runner.temp }}/pictures
+
+      - name: Compare the pages with the development site
+        id: visual
+        if: ${{ steps.data.outcome == 'success' && (needs.development.outputs.pictures || '0') != '0' }}
+        env:
+          VISUAL_OUTPUT: ${{ runner.temp }}/visual
+          VISUAL_LABEL: this change
+        run: |
+          set -euo pipefail
+          "$TOOLKIT/scripts/runner-visual.sh" prepare
+          composer install --no-dev --no-interaction --no-progress --no-scripts --no-plugins --quiet --working-dir="$TOOLKIT"
+          export ACTIVE_DRUPAL_PROJECT_DIR="$PWD"
+          development="$(php "$TOOLKIT/bin/active-drupal" release:plan | jq -r .development)"
+          php "$TOOLKIT/bin/active-drupal" release:plan "$development" > "$RUNNER_TEMP/development-plan.json"
+          VISUAL_URL="$SITE_URL" "$TOOLKIT/scripts/runner-visual.sh" compare "$RUNNER_TEMP/development-plan.json" "$RUNNER_TEMP/pictures"
+
+      - name: Keep the report of the comparison
+        if: ${{ steps.visual.outputs.result == 'different' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-report
+          path: ${{ steps.visual.outputs.report }}
+          retention-days: 7
+
+      - name: Install Playwright for the browser tests
         if: ${{ inputs.browser-tests }}
         working-directory: ${{ inputs.working-directory }}/${{ inputs.browser-tests-directory }}
         run: |
@@ -183,22 +400,20 @@ jobs:
       - name: Run the browser tests
         if: ${{ inputs.browser-tests }}
         env:
-          BASE_URL: http://127.0.0.1:8080
-          PHP_CLI_SERVER_WORKERS: '4'
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/browser-tests.json
           PLAYWRIGHT_HTML_OPEN: never
           TESTS: ${{ inputs.browser-tests-directory }}
         run: |
           set -euo pipefail
-          (cd web && exec php -S 127.0.0.1:8080 .ht.router.php) > "$RUNNER_TEMP/web-server.log" 2>&1 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
+          export BASE_URL="$SITE_URL"
           if ! curl --silent --show-error --fail --output /dev/null --retry 15 --retry-delay 2 --retry-all-errors "$BASE_URL/"; then
             echo "::error::The installed site does not answer."
-            tail -n 50 "$RUNNER_TEMP/web-server.log"
+            ddev logs --tail 50
             exit 1
           fi
-          DRUPAL_ADMIN_USER=admin DRUPAL_ADMIN_PASSWORD="$(cat "$RUNNER_TEMP/admin-password")"
+          login="$(ddev drush php:script "$TOOLKIT/drupal/test-login.php" | tail -n 1)"
+          DRUPAL_ADMIN_USER="$(jq -r .name <<< "$login")"
+          DRUPAL_ADMIN_PASSWORD="$(jq -r .password <<< "$login")"
           export DRUPAL_ADMIN_USER DRUPAL_ADMIN_PASSWORD
           cd "$TESTS"
           npx playwright test --reporter=github,list,html,json
@@ -228,6 +443,23 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      - name: Look at the result of the comparison
+        if: ${{ !cancelled() && steps.site.outcome == 'success' && inputs.visual-differences == 'fail' }}
+        env:
+          RESULT: ${{ steps.visual.outputs.result }}
+        run: |
+          set -euo pipefail
+          # The settings of the installed toolkit: one that does not know "visual" has it off.
+          if [ "$(jq -r '.visual.enabled // false' "$RUNNER_TEMP/plan.json")" != true ]; then
+            echo "The visual comparison is turned off in active-drupal.yml."
+          elif [ "$RESULT" = different ]; then
+            echo "::error::Pages look different from the development site. See the visual-report attached to this run."
+            exit 1
+          elif [ "$RESULT" != same ]; then
+            echo "::error::The pages could not be compared with the development site, so nothing vouches for how they look. The first job says why."
+            exit 1
+          fi
+
       # Last, so that a vulnerability published today does not hide what the tests say.
       - name: Look for known vulnerabilities in dependencies
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
@@ -235,7 +467,7 @@ jobs:
           FAIL: ${{ inputs.fail-on-advisories }}
         run: |
           set -euo pipefail
-          if ! composer audit --locked --no-dev; then
+          if ! ddev composer audit --locked --no-dev; then
             if [ "$FAIL" = true ]; then exit 1; fi
             echo "::warning::Some dependencies have known vulnerabilities or are abandoned, see the log of this step."
           fi

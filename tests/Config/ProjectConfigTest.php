@@ -246,4 +246,44 @@ final class ProjectConfigTest extends TestCase
         yield 'an environment that is not declared' => [['deploy' => ['staging']]];
         yield 'a preview' => [['deploy' => ['pr-1']]];
     }
+
+    public function testVisualComparisonIsOffUntilAProjectTurnsItOn(): void
+    {
+        $config = ProjectConfig::fromArray(self::minimal());
+        self::assertSame(['enabled' => false, 'paths' => ['/'], 'ignore' => [], 'max_diff_pixels' => 100], $config->visual());
+        self::assertFalse($config->refreshBeforeDeploy('dev'));
+        self::assertSame('dev', $config->developmentEnvironment());
+
+        $config = ProjectConfig::fromArray(self::minimal() + [
+            'visual' => ['enabled' => true, 'paths' => ['/', '/a?b=c', '/'], 'ignore' => ['.block > p'], 'max_diff_pixels' => 5],
+            'deploy' => ['refresh' => true],
+        ]);
+        self::assertSame(['enabled' => true, 'paths' => ['/', '/a?b=c'], 'ignore' => ['.block > p'], 'max_diff_pixels' => 5], $config->visual());
+        // Only development environments are ever overwritten.
+        self::assertTrue($config->refreshBeforeDeploy('dev'));
+        self::assertFalse($config->refreshBeforeDeploy('prod'));
+        self::assertFalse($config->refreshBeforeDeploy('pr-1'));
+    }
+
+    /**
+     * @param array<string, mixed> $visual
+     */
+    #[DataProvider('invalidVisual')]
+    public function testInvalidVisualSettingsAreRefused(array $visual): void
+    {
+        $this->expectException(ConfigException::class);
+        ProjectConfig::fromArray(self::minimal() + ['visual' => $visual])->visual();
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function invalidVisual(): iterable
+    {
+        yield 'a word instead of true or false' => [['enabled' => 'yes']];
+        yield 'another site' => [['paths' => ['https://example.org/']]];
+        yield 'another site without a scheme' => [['paths' => ['//example.org/']]];
+        yield 'more than a selector' => [['ignore' => ['p{} body']]];
+        yield 'a negative number of pixels' => [['max_diff_pixels' => -1]];
+    }
 }

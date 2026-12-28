@@ -13,6 +13,10 @@
 #
 # The build job runs the project's Composer install and holds no secret. The
 # deploy job holds the secrets and runs only the scripts of this toolkit.
+#
+# With "deploy.refresh" in active-drupal.yml a development environment first gets
+# a fresh sanitized copy of production. With "visual" the pages are photographed
+# right before the deploy and compared right after it.
 name: Deploy
 
 on:
@@ -42,6 +46,10 @@ on:
         description: Branch, tag or commit of radimklaska/active-drupal whose deploy scripts are used. Use the ref you call this workflow with.
         type: string
         default: main
+      visual-differences:
+        description: 'What to do when pages look different after the deploy: warn or fail. The release stays live either way.'
+        type: string
+        default: warn
     secrets:
       DEPLOY_SSH_HOST:
         required: true
@@ -137,7 +145,7 @@ jobs:
     name: Deploy to ${{ inputs.environment }}
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     environment: ${{ inputs.github-environment }}
     permissions:
       contents: read
@@ -155,7 +163,9 @@ jobs:
           repository: radimklaska/active-drupal
           ref: ${{ inputs.toolkit-ref }}
           path: toolkit
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            visual
           persist-credentials: false
 
       - name: Get the release
@@ -169,6 +179,50 @@ jobs:
           set -euo pipefail
           mkdir "$RUNNER_TEMP/release"
           tar --extract --gzip --file "$RUNNER_TEMP/artifact/release.tar.gz" --directory "$RUNNER_TEMP/release" --no-same-owner
+
+      - name: See what goes with this deploy
+        id: plan
+        env:
+          EXPECTED_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          plan="$RUNNER_TEMP/artifact/release-plan.json"
+          jq -e --arg name "$EXPECTED_ENVIRONMENT" '.environment == $name' "$plan" > /dev/null \
+            || { echo "::error::The built release is planned for another environment."; exit 1; }
+          echo "refresh=$(jq -r '.refresh == true' "$plan")" >> "$GITHUB_OUTPUT"
+          # Previews are compared in the checks of their pull request.
+          echo "visual=$(jq -r '.visual.enabled == true and .type != "preview"' "$plan")" >> "$GITHUB_OUTPUT"
+
+      # First, so that nothing has changed yet when it fails.
+      - name: Set up Node.js
+        if: ${{ steps.plan.outputs.visual == 'true' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install Playwright
+        if: ${{ steps.plan.outputs.visual == 'true' }}
+        run: toolkit/scripts/runner-visual.sh prepare
+
+      - name: Refresh the data from production
+        if: ${{ steps.plan.outputs.refresh == 'true' }}
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          EXPECTED_ENVIRONMENT: ${{ inputs.environment }}
+        run: toolkit/scripts/runner-refresh.sh "$RUNNER_TEMP/artifact/release-plan.json"
+
+      # After the refresh, so that only the deploy can make a difference.
+      - name: Take pictures before the deploy
+        if: ${{ steps.plan.outputs.visual == 'true' }}
+        env:
+          PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+          VISUAL_OUTPUT: ${{ runner.temp }}/visual
+        run: toolkit/scripts/runner-visual.sh take "$RUNNER_TEMP/artifact/release-plan.json" "$RUNNER_TEMP/pictures"
 
       - name: Deploy
         id: deploy
@@ -189,3 +243,25 @@ jobs:
           EXPECTED_ENVIRONMENT: ${{ inputs.environment }}
           EXPECTED_COMMIT: ${{ inputs.ref == '' && github.sha || '' }}
         run: toolkit/scripts/runner-deploy.sh "$RUNNER_TEMP/artifact/release-plan.json" "$RUNNER_TEMP/release"
+
+      - name: Compare the pages with the pictures
+        id: visual
+        if: ${{ steps.plan.outputs.visual == 'true' }}
+        env:
+          PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
+          VISUAL_OUTPUT: ${{ runner.temp }}/visual
+        run: toolkit/scripts/runner-visual.sh compare "$RUNNER_TEMP/artifact/release-plan.json" "$RUNNER_TEMP/pictures"
+
+      - name: Keep the report of the comparison
+        if: ${{ steps.visual.outputs.result == 'different' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-report-${{ inputs.environment }}
+          path: ${{ steps.visual.outputs.report }}
+          retention-days: 7
+
+      - name: Look at the result of the comparison
+        if: ${{ inputs.visual-differences == 'fail' && steps.plan.outputs.visual == 'true' && steps.visual.outputs.result != 'same' }}
+        run: |
+          echo "::error::The release is live, but its pages look different or could not be compared. See the visual-report attached to this run, and the Operations workflow for a rollback."
+          exit 1

@@ -1,0 +1,8 @@
+{
+  "name": "active-drupal-visual",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

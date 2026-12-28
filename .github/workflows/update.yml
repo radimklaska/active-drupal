@@ -371,6 +371,16 @@ jobs:
       require-own-tests: ${{ needs.prepare.outputs.auto-merge == 'true' }}
       # The first job made sure that the updates add none.
       fail-on-advisories: false
+      # Nobody looks at an update before it is merged, so one that changes a page waits for a person.
+      visual-differences: fail
+      toolkit-ref: ${{ inputs.toolkit-ref }}
+    secrets:
+      DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}
 
   merge:
     name: Merge the pull request
@@ -426,6 +436,8 @@ jobs:
       ref: ${{ needs.merge.outputs.commit }}
       php-version: ${{ inputs.php-version }}
       toolkit-ref: ${{ inputs.toolkit-ref }}
+      # A difference on the first environment keeps the updates from the next one.
+      visual-differences: fail
     secrets:
       DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
       DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}

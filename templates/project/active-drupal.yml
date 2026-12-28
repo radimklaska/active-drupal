@@ -56,6 +56,9 @@ deploy:
   # New environments other than production start from a sanitized copy of
   # production when there is one. Set to false to install them fresh.
   seed: true
+  # Before each deploy, development gets a fresh sanitized copy of production.
+  # Content made by hand on the development site is lost every time.
+  refresh: true
   install:
     # How an empty database becomes a site (arguments of "drush site:install").
     # Drupal refuses to install a profile that has an install hook from exported
@@ -86,6 +89,20 @@ updates:
   # only the updates. Leave "prod" out to keep going live a decision, or use []
   # to deploy nothing.
   deploy: ['dev', 'prod']
+
+# Pictures of these pages, compared by Playwright on a desktop and a phone size:
+# - a pull request, running in DDEV on GitHub, with the development site,
+# - development and production with themselves, right before and after a deploy.
+# A difference is a warning with a report; for automatic updates it stops the
+# merge, or the deploy to the next environment.
+visual:
+  enabled: true
+  paths:
+    - /
+  # Parts of a page that differ between environments, as CSS selectors.
+  # ignore: ['.block-release']
+  # How many pixels of a page may differ.
+  max_diff_pixels: 100
 
 backup:
   enabled: true
