@@ -72,6 +72,19 @@ deploy:
     status: 200
     # contains: 'Some text that is always on the page'
 
+# Daily updates of Drupal core, modules and all other Composer packages
+# (.github/workflows/updates.yml).
+updates:
+  # Open a pull request when there are updates.
+  enabled: true
+  # Merge it without asking when the checks and the Playwright tests pass.
+  auto_merge: true
+  # Where to deploy after such a merge, one after the other; the first failure
+  # stops the rest. A deploy ships everything that is on the main branch, not
+  # only the updates. Leave "prod" out to keep going live a decision, or use []
+  # to deploy nothing.
+  deploy: ['dev', 'prod']
+
 backup:
   enabled: true
   # When the scheduled production backup runs (cron syntax, time of the host).

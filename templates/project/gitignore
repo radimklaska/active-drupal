@@ -47,6 +47,11 @@
 /.env
 /.env.*
 
+# Browser tests.
+/tests/playwright/node_modules/
+/tests/playwright/test-results/
+/tests/playwright/playwright-report/
+
 # Database dumps.
 *.sql
 *.sql.gz

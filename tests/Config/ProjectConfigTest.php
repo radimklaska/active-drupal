@@ -217,4 +217,33 @@ final class ProjectConfigTest extends TestCase
         $this->expectException(ConfigException::class);
         $config->installPostSteps();
     }
+
+    public function testUpdatesAreOffUntilAProjectTurnsThemOn(): void
+    {
+        $config = ProjectConfig::fromArray(self::minimal());
+        self::assertSame(['enabled' => false, 'auto_merge' => false, 'deploy' => []], $config->updates());
+
+        $config = ProjectConfig::fromArray(self::minimal() + ['updates' => ['enabled' => true, 'auto_merge' => true, 'deploy' => ['dev', 'prod', 'dev']]]);
+        self::assertSame(['enabled' => true, 'auto_merge' => true, 'deploy' => ['dev', 'prod']], $config->updates());
+    }
+
+    /**
+     * @param array<string, mixed> $updates
+     */
+    #[DataProvider('invalidUpdates')]
+    public function testInvalidUpdateSettingsAreRefused(array $updates): void
+    {
+        $this->expectException(ConfigException::class);
+        ProjectConfig::fromArray(self::minimal() + ['updates' => $updates])->updates();
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function invalidUpdates(): iterable
+    {
+        yield 'a word instead of true or false' => [['enabled' => true, 'auto_merge' => 'no']];
+        yield 'an environment that is not declared' => [['deploy' => ['staging']]];
+        yield 'a preview' => [['deploy' => ['pr-1']]];
+    }
 }

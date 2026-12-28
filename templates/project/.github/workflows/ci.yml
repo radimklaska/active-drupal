@@ -17,3 +17,5 @@ jobs:
     uses: radimklaska/active-drupal/.github/workflows/ci.yml@main
     with:
       php-version: '8.4'
+      # Runs the Playwright tests in tests/playwright.
+      browser-tests: true

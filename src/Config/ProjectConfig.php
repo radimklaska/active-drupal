@@ -243,6 +243,31 @@ final class ProjectConfig
     }
 
     /**
+     * What the update workflow may do in this project. Without an "updates" section it does nothing.
+     *
+     * @return array{enabled: bool, auto_merge: bool, deploy: list<string>}
+     */
+    public function updates(): array
+    {
+        $flags = [];
+        foreach (['enabled', 'auto_merge'] as $name) {
+            $value = $this->get('updates.' . $name, false);
+            if (!is_bool($value)) {
+                throw new ConfigException(sprintf('"updates.%s" must be true or false.', $name));
+            }
+            $flags[$name] = $value;
+        }
+        $deploy = $this->stringList('updates.deploy');
+        foreach ($deploy as $name) {
+            if (!isset($this->environments[$name])) {
+                throw new ConfigException(sprintf('"updates.deploy" names "%s", which is not one of the declared environments: %s.', $name, implode(', ', $this->declaredEnvironments())));
+            }
+        }
+
+        return $flags + ['deploy' => array_values(array_unique($deploy))];
+    }
+
+    /**
      * Arguments of "drush site:install" that turn an empty database into the site.
      *
      * @return list<string>
