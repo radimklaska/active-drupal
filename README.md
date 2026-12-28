@@ -11,6 +11,7 @@ Git-driven Drupal environments on low-cost SSH hosting: atomic releases, a previ
 - **Backups** before every deploy and on a schedule, with optional encrypted off-site copies.
 - **Automatic updates**: a daily check for new versions of Drupal core, modules and all other Composer packages, and an extra one for security fixes right after Drupal releases them. They get a pull request, and when the [Playwright](https://playwright.dev/) tests pass it is merged and deployed. New major versions wait for a person. New projects start with this on, and it becomes active when they have tests of their own; `updates` in `active-drupal.yml` turns it down or off.
 - **Visual comparison**: Playwright photographs the pages you name and shows what a pull request or a deploy changed.
+- **Notifications** in Slack, Discord or both: a priority channel for what needs you, a normal one for deploys and updates.
 - **Sanitized data** for every environment below production.
 - **Per-environment settings and secrets** kept on the host, outside the repository.
 - **Protected non-production sites**: a password in front of them, and no indexing by search engines.
@@ -26,7 +27,7 @@ See it at work: [active-drupal-demo](https://github.com/radimklaska/active-drupa
 | The `active-drupal` command (`bin/`, `src/`) | The hosting account | Creates environments, switches releases, backs up, restores, sanitizes. |
 | A settings file for Drupal (`drupal/settings.php`) | The site | Gives each environment its database, its protection and its behaviour. |
 
-A project gets one configuration file, `active-drupal.yml`, and five short workflow files that call the reusable ones.
+A project gets one configuration file, `active-drupal.yml`, and six short workflow files that call the reusable ones.
 
 ## Requirements
 
@@ -133,6 +134,28 @@ A difference is a warning, with a report that shows both pictures. For automatic
 - The comparison of pull requests needs one deploy to development with this version of the toolkit first.
 
 A project that was set up earlier adds the two settings and the `secrets` of [ci.yml](templates/project/.github/workflows/ci.yml) by hand.
+
+## Notifications in Slack and Discord
+
+The `Notifications` workflow sends messages to two channels:
+
+| Channel | What goes there |
+|---|---|
+| Priority | A run of `Deploy`, `Updates`, `Operations` or `Watchdog` that failed, with the reason, and a new pull request of the updates that waits for you, such as a major version. |
+| Normal | Deploys, previews included, rollbacks and merged updates. |
+
+Runs with nothing to tell send nothing. Create a webhook for each channel ([Slack](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/), [Discord](https://support.discord.com/hc/en-us/articles/228383668)) and store it as a repository secret. All are optional, and both services can be used at once:
+
+| Secret | Channel |
+|---|---|
+| `SLACK_WEBHOOK`, `DISCORD_WEBHOOK` | Normal |
+| `SLACK_WEBHOOK_PRIORITY`, `DISCORD_WEBHOOK_PRIORITY` | Priority. Without it these messages go to the normal channel. |
+
+Whoever has the address of a webhook can post to its channel, so treat it like a password. To send a test message to every channel, run the *Notifications* workflow by hand.
+
+- GitHub reads this workflow from the default branch only, so it starts to work once it is there.
+- To hear about failed checks too, add `Checks` to the list in `.github/workflows/notifications.yml`.
+- A project that was set up earlier gets the file by running `init` again.
 
 ## What is deployed where
 

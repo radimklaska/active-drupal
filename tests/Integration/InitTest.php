@@ -87,7 +87,7 @@ final class InitTest extends TestCase
         self::assertSame('my-site', $config->project);
         self::assertSame('example.org', $config->domain);
         self::assertSame('my_site', $config->databasePrefix);
-        foreach (['ci', 'deploy', 'operations', 'updates', 'watchdog'] as $workflow) {
+        foreach (['ci', 'deploy', 'notifications', 'operations', 'updates', 'watchdog'] as $workflow) {
             self::assertFileExists($project . '/.github/workflows/' . $workflow . '.yml');
         }
         // A new project gets updates that go live by themselves, and the tests they depend on.

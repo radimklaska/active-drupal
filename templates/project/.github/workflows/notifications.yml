@@ -1,0 +1,34 @@
+# Messages to Slack, Discord or both. The priority channel gets failed runs and
+# pull requests of the updates that wait for you, the normal channel gets deploys
+# and merged updates. Nothing is sent until one of the secrets below is set; each
+# holds the webhook of one channel.
+#
+# GitHub reads this file from the default branch only. To test the channels:
+# Actions > Notifications > Run workflow.
+name: Notifications
+
+on:
+  workflow_run:
+    # The names of the workflows to report on. Add Checks to hear about failed checks too.
+    workflows: [Deploy, Updates, Operations, Watchdog]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    uses: radimklaska/active-drupal/.github/workflows/notify.yml@main
+    # To read how the run went.
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      deployments: read
+      pull-requests: read
+    secrets:
+      SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
+      SLACK_WEBHOOK_PRIORITY: ${{ secrets.SLACK_WEBHOOK_PRIORITY }}
+      DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+      DISCORD_WEBHOOK_PRIORITY: ${{ secrets.DISCORD_WEBHOOK_PRIORITY }}

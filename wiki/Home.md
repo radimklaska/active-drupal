@@ -19,7 +19,7 @@ It was built for [Active24](https://www.active24.cz/?ref=NT4vHVwwRw) shared host
 | The `active-drupal` command | The hosting account | Creates environments, switches releases, backs up, restores, sanitizes. |
 | A settings file for Drupal | The site | Gives each environment its database, its protection and its behaviour. |
 
-A project adds the package with Composer, gets four short workflow files and one configuration file, `active-drupal.yml`.
+A project adds the package with Composer, gets six short workflow files and one configuration file, `active-drupal.yml`.
 
 ## Pages
 
