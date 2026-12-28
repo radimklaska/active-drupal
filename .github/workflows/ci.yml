@@ -55,10 +55,6 @@ on:
         description: 'What to do when pages look different from the development site: warn or fail.'
         type: string
         default: warn
-      ddev-version:
-        description: Version of DDEV, for example 1.25.6, or "latest".
-        type: string
-        default: '1.25.6'
       toolkit-ref:
         description: Branch, tag or commit of radimklaska/active-drupal to use. Use the ref you call this workflow with.
         type: string
@@ -262,10 +258,7 @@ jobs:
           restore-keys: composer-ddev-${{ inputs.php-version }}-
 
       - name: Install DDEV
-        uses: ddev/github-action-setup-ddev@3f54a5a1f9d5113d28f9e8abc49997714a892c04 # v1.9.0
-        with:
-          version: ${{ inputs.ddev-version }}
-          autostart: false
+        run: '"$TOOLKIT/scripts/runner-ddev.sh"'
 
       - name: Start the site in DDEV
         env:
