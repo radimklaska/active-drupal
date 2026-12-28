@@ -99,7 +99,9 @@ final class InitCommand extends BaseCommand
         $output->writeln('  1. Review <info>active-drupal.yml</info>.');
         $output->writeln('  2. Allow the scaffold change in composer.json: add "radimklaska/active-drupal" to');
         $output->writeln('     extra.drupal-scaffold.allowed-packages, then run "composer install".');
-        $output->writeln('  3. Commit settings.php and the exported configuration, add the repository secrets and push.');
+        $output->writeln('  3. Commit settings.php and the exported configuration and add the repository secrets.');
+        $output->writeln('     Pushing <info>dev</info> deploys development, pushing <info>main</info> deploys production. Start with dev,');
+        $output->writeln('     and make it the default branch on GitHub, so that pull requests go there.');
         $output->writeln('  4. Add Playwright tests of your own to <info>tests/playwright/specs</info>. Automatic updates stay');
         $output->writeln('     inactive until there are some; starter.spec.ts does not count.');
         $output->writeln('See https://github.com/radimklaska/active-drupal/wiki/Getting-started');

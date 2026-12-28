@@ -8,6 +8,7 @@
 #   - an environment that must be protected answers without asking for credentials
 #   - the newest production backup is older than backup.max_age_hours
 #   - the TLS certificate of production expires within 14 days
+#   - an environment that follows a branch does not serve what is on that branch
 # and it removes preview environments whose pull request is closed or that
 # were not deployed to for previews.ttl_days.
 #
@@ -95,6 +96,19 @@ while IFS=$'\t' read -r name type url protected maintenance release backup_at ac
     if [ "$code" = 401 ]; then ok "\"$name\" asks for credentials ($url)"; else problem "\"$name\" must ask for credentials, but $url answers $code"; fi
   else
     if [ "$code" = 200 ]; then ok "\"$name\" answers ($url)"; else problem "\"$name\": $url answers $code"; fi
+  fi
+
+  branch="$(jq -r --arg name "$name" '.branches[$name]? // empty' "$plan_file")"
+  if [ -n "$branch" ] && [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && command -v gh >/dev/null 2>&1; then
+    commit="${release##*-}"
+    assert_match "$commit" '^[0-9a-f]{7,40}$' "commit of the release from the host"
+    # A branch that is ahead without a changed file is the same site, for example after a merge.
+    difference="$(gh api "repos/$GITHUB_REPOSITORY/compare/$commit...$branch" --jq '"\(.status) \(.files | length)"' 2>/dev/null || printf 'unknown')"
+    case "$difference" in
+      "identical "* | "ahead 0") ok "\"$name\" serves what is on \"$branch\" ($commit)" ;;
+      unknown) warn "Could not compare \"$name\" ($commit) with the branch \"$branch\"." ;;
+      *) problem "\"$name\" serves commit $commit, which is not what is on \"$branch\". A deploy failed or is still running, or somebody rolled back. Deploy the branch again, or revert on the branch what was rolled back" ;;
+    esac
   fi
 
   if [ "$type" = production ]; then

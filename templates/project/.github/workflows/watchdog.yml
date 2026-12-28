@@ -16,6 +16,9 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    with:
+      # The settings production runs with.
+      config-ref: main
     secrets:
       DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
       DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
