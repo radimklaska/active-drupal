@@ -115,7 +115,8 @@ final class RunnerNotifyTest extends TestCase
         self::assertStringContainsString('site: deployed dev', $sent['hooks.slack.example_normal']);
         self::assertStringContainsString('|New &lt;menu&gt; for @everyone (#5)>', $sent['hooks.slack.example_normal']);
         self::assertStringContainsString('New \<menu\> for @everyone', $sent['discord.example_normal']);
-        self::assertStringContainsString('https://dev.example.com', $sent['discord.example_normal']);
+        // Discord makes no link of an address that is the text of a link.
+        self::assertStringEndsWith("\n- <https://dev.example.com>", $sent['discord.example_normal']);
     }
 
     public function testDeployOfProductionGoesToThePriorityChannel(): void
