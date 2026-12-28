@@ -48,6 +48,8 @@ jobs:
       pull-requests: write
       # For the note that names what blocks a new major version.
       issues: write
+      # For the overview of the environments on the Deployments page.
+      deployments: write
     with:
       php-version: '8.4'
       dry-run: ${{ inputs.dry-run || false }}

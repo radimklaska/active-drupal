@@ -88,3 +88,15 @@ if [ -n "$branch" ] && [[ "$operation" = rollback* ]]; then
   # Git is the record of what is live, and the next deploy goes by it.
   warn "\"$PLAN_ENV\" does not serve what is on \"$branch\" any more. Revert there what you rolled back: the next deploy brings it back otherwise."
 fi
+
+case "$operation" in
+  rollback | rollback-with-database)
+    # The rollback is done; that the overview could not be told must not make it look failed.
+    if status="$(remote_cli status --json </dev/null)"; then
+      # shellcheck disable=SC2016 # $name is a variable of jq.
+      output_live "$status" false 'select(.name == $name)' --arg name "$PLAN_ENV" || warn "The host answered in an unexpected form."
+    else
+      warn "Could not ask the host which release is live."
+    fi
+    ;;
+esac
