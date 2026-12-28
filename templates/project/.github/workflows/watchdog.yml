@@ -16,6 +16,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      # For the overview of the environments on the Deployments page.
+      deployments: write
     secrets:
       DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
       DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}

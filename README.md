@@ -80,6 +80,14 @@ There are two schedules, both in `.github/workflows/updates.yml`:
 
 A project that was set up earlier gets nothing until it runs `init` again, which adds the missing files, and adds the setting itself. The job in `.github/workflows/updates.yml` has to grant `issues: write`; without it the workflow does not start. To run the browser tests on every pull request, it also sets `browser-tests: true` in `.github/workflows/ci.yml`.
 
+## What is deployed where
+
+The *Deployments* page of your project's repository (`https://github.com/<owner>/<repository>/deployments`) lists the active environments: production, dev and every open preview, each with the commit, the time and a link to the site. The deploy workflows record a deployment when a release goes live, also after a rollback, and mark it inactive when a newer one replaces it or the preview is removed. The daily watchdog compares the page with the host and corrects it.
+
+- The names of removed previews can stay in the list of environments on that page. Deleting them takes an administrator.
+- The jobs that call the toolkit's workflows have to grant `deployments: write`. `init` writes them that way. In a project that was set up earlier, add it in `deploy.yml`, `operations.yml`, `updates.yml` and `watchdog.yml`. Without it everything works as before, and the page stays empty.
+- Release, last backup and disk use per environment: run the *Operations* workflow with `status`.
+
 ## Documentation
 
 The [wiki](https://github.com/radimklaska/active-drupal/wiki):

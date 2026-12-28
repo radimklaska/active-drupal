@@ -29,9 +29,7 @@ on:
       DEPLOY_SSH_PORT:
         required: false
 
-permissions:
-  contents: read
-
+# No permissions here: they would also limit the job "record", see there.
 jobs:
   watchdog:
     name: Check the environments
@@ -40,6 +38,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    outputs:
+      live: ${{ steps.run.outputs.live }}
     steps:
       - name: Read the project configuration
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,6 +66,7 @@ jobs:
           php .active-drupal-toolkit/bin/active-drupal release:plan > "$RUNNER_TEMP/plan.json"
 
       - name: Check
+        id: run
         env:
           GH_TOKEN: ${{ github.token }}
           DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
@@ -74,3 +75,31 @@ jobs:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
         run: .active-drupal-toolkit/scripts/runner-watchdog.sh "$RUNNER_TEMP/plan.json"
+
+  # The overview on the Deployments page of the repository. This job has the
+  # permissions of the calling job, which has to grant "deployments: write" for
+  # it. Without that it only says so. It holds no secret of the host.
+  record:
+    name: Update the overview
+    needs: watchdog
+    if: ${{ !cancelled() && needs.watchdog.outputs.live != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The deploy counts, not the note about it.
+    continue-on-error: true
+    steps:
+      - name: Get the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: radimklaska/active-drupal
+          ref: ${{ inputs.toolkit-ref }}
+          path: toolkit
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Record what is live
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIVE: ${{ needs.watchdog.outputs.live }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: toolkit/scripts/runner-record.sh

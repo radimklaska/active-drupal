@@ -40,6 +40,10 @@ permissions:
 jobs:
   operation:
     uses: radimklaska/active-drupal/.github/workflows/operation.yml@main
+    permissions:
+      contents: read
+      # For the overview of the environments on the Deployments page.
+      deployments: write
     with:
       operation: ${{ inputs.operation }}
       environment: ${{ inputs.environment }}

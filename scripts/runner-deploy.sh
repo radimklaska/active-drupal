@@ -202,6 +202,8 @@ unset settings
 output url "$PLAN_URL"
 output release "$PLAN_RELEASE"
 output environment "$PLAN_ENV"
+output live "$(jq -cn --arg name "$PLAN_ENV" --arg type "$PLAN_TYPE" --arg url "$PLAN_URL" --arg release "$PLAN_RELEASE" \
+  '{complete: false, environments: [{name: $name, type: $type, url: $url, release: $release}]}')"
 summary "### Deployed to \`$PLAN_ENV\`"
 summary ""
 summary "| | |"

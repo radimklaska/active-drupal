@@ -208,3 +208,14 @@ output() {
     printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"
   fi
 }
+
+# Hands on what is live, for runner-record.sh: a filter over the environments
+# in the answer of "status --json", and whether the result lists all of them.
+# usage: output_live STATUS_JSON COMPLETE [JQ_FILTER] [JQ_OPTIONS...]
+output_live() {
+  local status="$1" complete="$2" filter="${3:-.}"
+  shift 2
+  [ "$#" = 0 ] || shift
+  output live "$(printf '%s' "$status" | jq -c "$@" --argjson complete "$complete" \
+    "{complete: \$complete, environments: [.environments[] | select(.type != \"scratch\") | $filter | {name, type, url, release}]}")"
+}
