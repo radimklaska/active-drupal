@@ -34,6 +34,7 @@ if ! remote test -x "$PLAN_WRAPPER" </dev/null; then
 fi
 
 problems=0
+removed='[]'
 problem() {
   problems=$((problems + 1))
   printf 'PROBLEM: %s\n' "$*"
@@ -76,6 +77,7 @@ while IFS=$'\t' read -r name type url protected maintenance release backup_at ac
     if [ -n "$reason" ]; then
       log "Removing preview \"$name\": $reason."
       if remote_cli env:destroy "$name" --yes </dev/null; then
+        removed="$(jq -c --arg name "$name" '. + [$name]' <<< "$removed")"
         summary "- :wastebasket: preview \`$name\` removed ($reason)"
       else
         problem "preview \"$name\" could not be removed"
@@ -124,6 +126,9 @@ if [[ "$limit" =~ ^[0-9]+$ ]] && [[ "$used" =~ ^[0-9]+$ ]] && [ "$limit" -gt 0 ]
   percent=$((used * 100 / (limit * 1024)))
   if [ "$percent" -ge 90 ]; then problem "the hosting account uses $percent % of its disk space"; else ok "disk use is at $percent %"; fi
 fi
+
+# shellcheck disable=SC2016 # $removed and $name are variables of jq.
+output_live "$status" true '.name as $name | select($removed | index($name) == null)' --argjson removed "$removed"
 
 if [ "$problems" -gt 0 ]; then
   die "$problems problem(s) found."

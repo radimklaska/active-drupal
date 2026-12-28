@@ -22,6 +22,10 @@ jobs:
     name: Development
     if: github.event_name == 'push'
     uses: radimklaska/active-drupal/.github/workflows/deploy.yml@main
+    permissions:
+      contents: read
+      # For the overview of the environments on the Deployments page.
+      deployments: write
     with:
       environment: dev
       php-version: '8.4'
@@ -40,6 +44,10 @@ jobs:
     # Production takes what is on the main branch, nothing else.
     if: github.event_name == 'workflow_dispatch' && (inputs.environment != 'prod' || github.ref == 'refs/heads/main')
     uses: radimklaska/active-drupal/.github/workflows/deploy.yml@main
+    permissions:
+      contents: read
+      # For the overview of the environments on the Deployments page.
+      deployments: write
     with:
       environment: ${{ inputs.environment }}
       php-version: '8.4'
@@ -61,6 +69,10 @@ jobs:
       && github.event.pull_request.head.repo.full_name == github.repository
       && github.actor != 'dependabot[bot]'
     uses: radimklaska/active-drupal/.github/workflows/deploy.yml@main
+    permissions:
+      contents: read
+      # For the overview of the environments on the Deployments page.
+      deployments: write
     with:
       environment: pr-${{ github.event.pull_request.number }}
       php-version: '8.4'
@@ -97,6 +109,10 @@ jobs:
       github.event_name == 'pull_request' && github.event.action == 'closed'
       && github.event.pull_request.head.repo.full_name == github.repository
     uses: radimklaska/active-drupal/.github/workflows/destroy.yml@main
+    permissions:
+      contents: read
+      # For the overview of the environments on the Deployments page.
+      deployments: write
     with:
       environment: pr-${{ github.event.pull_request.number }}
     secrets:

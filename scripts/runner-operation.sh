@@ -83,3 +83,15 @@ remote test -x "$PLAN_WRAPPER" </dev/null || die "Nothing is deployed on the hos
 step "Running \"$operation\" for \"$PLAN_ENV\""
 remote_cli "${command[@]}" </dev/null
 summary "Operation \`$operation\` finished for \`$PLAN_ENV\`."
+
+case "$operation" in
+  rollback | rollback-with-database)
+    # The rollback is done; that the overview could not be told must not make it look failed.
+    if status="$(remote_cli status --json </dev/null)"; then
+      # shellcheck disable=SC2016 # $name is a variable of jq.
+      output_live "$status" false 'select(.name == $name)' --arg name "$PLAN_ENV" || warn "The host answered in an unexpected form."
+    else
+      warn "Could not ask the host which release is live."
+    fi
+    ;;
+esac

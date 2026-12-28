@@ -12,7 +12,8 @@
 # token of a workflow starts no other workflows, so the checks and the deploys
 # are called from here.
 #
-# The calling job has to grant "contents", "pull-requests" and "issues" write.
+# The calling job has to grant "contents", "pull-requests" and "issues" write, and
+# "deployments" write for the overview on the Deployments page.
 name: Update
 
 on:
@@ -62,9 +63,8 @@ on:
       PREVIEW_AUTH:
         required: false
 
-permissions:
-  contents: read
-
+# No permissions here: the jobs that call deploy.yml pass on those of the calling
+# job, for the overview on the Deployments page. All others name their own.
 jobs:
   permission:
     name: Check the repository setting
