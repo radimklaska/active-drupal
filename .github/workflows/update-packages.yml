@@ -331,7 +331,7 @@ jobs:
           {
             case "$KIND" in
               security)
-                echo "Only the packages with a security fix, made by the **Updates** workflow. All updates together did not pass, so these are tried on their own."
+                echo "Only the packages with a security fix, made by the **Updates** workflow. They go on their own so that no other update can hold them back."
                 ;;
               major)
                 echo "New major versions, made by the **Updates** workflow. This pull request is never merged automatically: read the release notes, look at the results below and at the site, then decide."

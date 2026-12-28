@@ -4,6 +4,7 @@
 # - Security and minor updates share a pull request that is checked and, when the
 #   project asks for it, merged and deployed.
 # - When that fails, the packages with a security fix are tried on their own.
+#   With "security-only" a run does nothing else.
 # - New major versions get a pull request with the test results and a preview. It
 #   is never merged here. An issue names what blocks a new major version.
 #
@@ -27,6 +28,10 @@ on:
         default: ''
       dry-run:
         description: Only show what would be updated.
+        type: boolean
+        default: false
+      security-only:
+        description: Install only what fixes known vulnerabilities, for an extra run right after Drupal's security releases.
         type: boolean
         default: false
       merge-method:
@@ -91,6 +96,7 @@ jobs:
   updates:
     name: Security and minor updates
     needs: permission
+    if: ${{ !inputs.security-only }}
     uses: ./.github/workflows/update-packages.yml
     permissions:
       contents: write
@@ -108,7 +114,9 @@ jobs:
   security:
     name: Security fixes only
     needs: [permission, updates]
-    if: ${{ !cancelled() && needs.updates.result == 'failure' && needs.updates.outputs.merged == '' && needs.permission.outputs.missing == 'false' }}
+    if: >-
+      ${{ !cancelled() && (inputs.security-only || (needs.updates.result == 'failure'
+      && needs.updates.outputs.merged == '' && needs.permission.outputs.missing == 'false')) }}
     uses: ./.github/workflows/update-packages.yml
     permissions:
       contents: write
@@ -156,7 +164,7 @@ jobs:
   major:
     name: Major updates
     needs: [permission, updates, security, deploy]
-    if: ${{ !cancelled() && needs.permission.outputs.missing != '' }}
+    if: ${{ !cancelled() && !inputs.security-only && needs.permission.outputs.missing != '' }}
     uses: ./.github/workflows/update-packages.yml
     permissions:
       contents: write
@@ -195,7 +203,7 @@ jobs:
   report:
     name: Report on the major updates
     needs: [major, preview]
-    if: ${{ !cancelled() && !inputs.dry-run }}
+    if: ${{ !cancelled() && !inputs.dry-run && !inputs.security-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

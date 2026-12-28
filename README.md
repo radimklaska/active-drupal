@@ -9,7 +9,7 @@ Git-driven Drupal environments on low-cost SSH hosting: atomic releases, a previ
 - **Production, dev and preview environments** from one hosting account, driven by Git: `main` deploys to dev, production is promoted by hand, every pull request gets its own preview.
 - **Atomic releases**: the site is built on a GitHub Actions runner with Composer, uploaded as a new release, and switched live with one link change. A failed deploy rolls back by itself.
 - **Backups** before every deploy and on a schedule, with optional encrypted off-site copies.
-- **Automatic updates**: a daily check for new versions of Drupal core, modules and all other Composer packages. They get a pull request, and when the [Playwright](https://playwright.dev/) tests pass it is merged and deployed. New major versions wait for a person. New projects start with this on, and it becomes active when they have tests of their own; `updates` in `active-drupal.yml` turns it down or off.
+- **Automatic updates**: a daily check for new versions of Drupal core, modules and all other Composer packages, and an extra one for security fixes right after Drupal releases them. They get a pull request, and when the [Playwright](https://playwright.dev/) tests pass it is merged and deployed. New major versions wait for a person. New projects start with this on, and it becomes active when they have tests of their own; `updates` in `active-drupal.yml` turns it down or off.
 - **Sanitized data** for every environment below production.
 - **Per-environment settings and secrets** kept on the host, outside the repository.
 - **Protected non-production sites**: a password in front of them, and no indexing by search engines.
@@ -64,6 +64,11 @@ What happens depends on the kind of update:
 | Security only | When the updates together fail, the packages with a known vulnerability are tried on their own, so that nothing else holds back a fix. |
 | Major | A pull request of its own, with the test results and a preview. Only a person merges it. When an installed package does not allow the new version, an issue names it. `major: false` turns this off. |
 
+There are two schedules, both in `.github/workflows/updates.yml`:
+
+- **Daily at 10:00, Europe/Prague: all updates**, security fixes included. This run keeps the site up to date. It is in office hours on purpose, so that people are there to pick up on any problems.
+- **Wednesdays at 22:30 UTC: security fixes only.** Drupal publishes security releases [on Wednesdays between 16:00 and 22:00 UTC](https://www.drupal.org/drupal-security-team/security-release-numbers-and-release-timing), for core usually on the third Wednesday of the month. This run follows half an hour later (23:30 in Prague in winter, 0:30 on Thursday in summer), so that a fix does not wait for the morning. It tests, merges and deploys like the daily one. Highly critical fixes can come outside that window; start the workflow by hand with *Only security fixes* for those.
+
 - `init` turns on the repository setting *Allow GitHub Actions to create and approve pull requests* when the [gh](https://cli.github.com/) tool is signed in as an administrator of the repository. Otherwise turn it on yourself under *Settings > Actions > General*. The daily run checks it first and says when it is missing. `init --no-github` leaves the settings alone.
 - The tests run inside the `Updates` workflow. With `auto_merge` its pull requests show no checks of their own. They link to the run.
 - Add Playwright tests for what your site must be able to do, next to `tests/playwright/specs/starter.spec.ts`. Until there are some, automatic updates stay inactive and the daily run says so. At least one of them has to run and pass before an update is merged; the starter test and skipped tests do not count.
@@ -72,7 +77,6 @@ What happens depends on the kind of update:
 - To try a major pull request again, delete its branch. Once you push a commit to it, the daily run leaves it alone.
 - A deploy ships everything on the main branch, not only the updates. Use `deploy: ['dev']` to keep going live by hand.
 - A known vulnerability without a fixed release does not hold back other updates. An update that would bring in a new one is refused.
-- The time is in `.github/workflows/updates.yml`: daily at 10:00, Europe/Prague.
 
 A project that was set up earlier gets nothing until it runs `init` again, which adds the missing files, and adds the setting itself. The job in `.github/workflows/updates.yml` has to grant `issues: write`; without it the workflow does not start. To run the browser tests on every pull request, it also sets `browser-tests: true` in `.github/workflows/ci.yml`.
 
