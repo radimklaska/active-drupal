@@ -6,10 +6,12 @@ namespace ActiveDrupal\Command;
 
 use ActiveDrupal\Application;
 use ActiveDrupal\Config\ProjectConfig;
+use ActiveDrupal\Host\Shell;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Process\Exception\ExceptionInterface;
 
 #[AsCommand(name: 'init', description: 'Add the active-drupal files to a Drupal project: configuration, workflows, DDEV commands')]
 final class InitCommand extends BaseCommand
@@ -30,7 +32,8 @@ final class InitCommand extends BaseCommand
             ->addOption('project', null, InputOption::VALUE_REQUIRED, 'Short project name: lower-case letters, digits and dashes')
             ->addOption('domain', null, InputOption::VALUE_REQUIRED, 'Domain of the production site, e.g. example.com')
             ->addOption('force', null, InputOption::VALUE_NONE, 'Overwrite files that already exist')
-            ->setHelp('Run it in the root of a Composer-based Drupal project. Existing files are left alone unless --force is given.');
+            ->addOption('no-github', null, InputOption::VALUE_NONE, 'Do not change the settings of the GitHub repository')
+            ->setHelp('Run it in the root of a Composer-based Drupal project. Existing files are left alone unless --force is given. With the gh tool signed in as an administrator of the repository, it also lets GitHub Actions open pull requests, which the automatic updates need.');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -87,6 +90,10 @@ final class InitCommand extends BaseCommand
             $output->writeln("           every machine uses the same one:  \$settings['config_sync_directory'] = '../config/sync';");
         }
 
+        if (ProjectConfig::load($projectDir . '/' . ProjectConfig::FILE_NAME)->updates()['enabled'] && !$input->getOption('no-github')) {
+            $this->allowPullRequests($projectDir, $output);
+        }
+
         $output->writeln('');
         $output->writeln('Next steps:');
         $output->writeln('  1. Review <info>active-drupal.yml</info>.');
@@ -98,6 +105,61 @@ final class InitCommand extends BaseCommand
         $output->writeln('See https://github.com/radimklaska/active-drupal/wiki/Getting-started');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Turns on the repository setting that lets the update workflow open pull requests.
+     *
+     * It uses the GitHub sign-in of the person who runs the command. When that is not
+     * possible, for example because the repository does not exist yet, it says what to do.
+     */
+    private function allowPullRequests(string $projectDir, OutputInterface $output): void
+    {
+        $shell = new Shell();
+        // The gh tool fills in {owner} and {repo} from the Git remote of the directory.
+        $gh = static fn (string ...$arguments): ?string => self::output($shell, ['gh', 'api', 'repos/{owner}/{repo}/actions/permissions/workflow', ...$arguments], $projectDir);
+        $isOn = static function (?string $answer): bool {
+            $settings = json_decode((string) $answer, true);
+
+            return is_array($settings) && ($settings['can_approve_pull_request_reviews'] ?? false) === true;
+        };
+
+        $before = json_decode((string) $gh(), true);
+        if (is_array($before) && isset($before['can_approve_pull_request_reviews'])) {
+            if ($before['can_approve_pull_request_reviews'] === true) {
+                $output->writeln('  <comment>kept</comment>     GitHub setting: GitHub Actions may create pull requests');
+
+                return;
+            }
+            $arguments = ['--method', 'PUT', '--field', 'can_approve_pull_request_reviews=true'];
+            if (is_string($before['default_workflow_permissions'] ?? null)) {
+                // Sent along so that it stays what it is.
+                array_push($arguments, '--raw-field', 'default_workflow_permissions=' . $before['default_workflow_permissions']);
+            }
+            if ($gh(...$arguments) !== null && $isOn($gh())) {
+                $output->writeln('  <info>updated</info>  GitHub setting: GitHub Actions may now create pull requests (for the automatic updates)');
+
+                return;
+            }
+        }
+        $output->writeln('  <comment>note</comment>     The automatic updates need a GitHub setting that could not be turned on from here. In the');
+        $output->writeln('           repository, under Settings > Actions > General > Workflow permissions, turn on "Allow GitHub');
+        $output->writeln('           Actions to create and approve pull requests". Or sign in with "gh auth login" as an');
+        $output->writeln('           administrator of the repository and run "init" again.');
+    }
+
+    /**
+     * @param list<string> $command
+     */
+    private static function output(Shell $shell, array $command, string $directory): ?string
+    {
+        try {
+            $result = $shell->run($command, $directory, ['GH_PROMPT_DISABLED' => '1'], null, 30.0);
+        } catch (ExceptionInterface) {
+            return null;
+        }
+
+        return $result->successful() ? $result->output : null;
     }
 
     /**

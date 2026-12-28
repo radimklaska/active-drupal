@@ -55,7 +55,8 @@ updates:
   deploy: ['dev', 'prod']
 ```
 
-- In the repository, turn on *Settings > Actions > General > Allow GitHub Actions to create and approve pull requests*.
+- `init` turns on the repository setting *Allow GitHub Actions to create and approve pull requests* when the [gh](https://cli.github.com/) tool is signed in as an administrator of the repository. Otherwise turn it on yourself under *Settings > Actions > General*. The daily run checks it first and says when it is missing. `init --no-github` leaves the settings alone.
+- The tests run inside the `Updates` workflow. With `auto_merge` its pull requests show no checks of their own. They link to the run.
 - Add Playwright tests for what your site must be able to do, next to `tests/playwright/specs/starter.spec.ts`. Until there are some, automatic updates stay inactive and the daily run says so. At least one of them has to run and pass before an update is merged; the starter test and skipped tests do not count.
 - A deploy ships everything on the main branch, not only the updates. Use `deploy: ['dev']` to keep going live by hand.
 - A known vulnerability without a fixed release does not hold back other updates. An update that would bring in a new one is refused.
