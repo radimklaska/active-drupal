@@ -79,8 +79,12 @@ deploy:
 updates:
   # Open a pull request when there are updates.
   enabled: true
-  # Merge it without asking when the checks and the Playwright tests pass.
+  # Merge it without asking when the checks and the Playwright tests pass. When
+  # they fail, the packages with a security fix are tried on their own.
   auto_merge: true
+  # New major versions get a pull request of their own, with a preview when these
+  # are on. It is never merged automatically. An issue names what blocks one.
+  major: true
   # Where to deploy after such a merge, one after the other; the first failure
   # stops the rest. A deploy ships everything that is on the main branch, not
   # only the updates. Leave "prod" out to keep going live a decision, or use []

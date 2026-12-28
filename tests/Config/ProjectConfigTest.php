@@ -221,10 +221,10 @@ final class ProjectConfigTest extends TestCase
     public function testUpdatesAreOffUntilAProjectTurnsThemOn(): void
     {
         $config = ProjectConfig::fromArray(self::minimal());
-        self::assertSame(['enabled' => false, 'auto_merge' => false, 'deploy' => []], $config->updates());
+        self::assertSame(['enabled' => false, 'auto_merge' => false, 'major' => true, 'deploy' => []], $config->updates());
 
         $config = ProjectConfig::fromArray(self::minimal() + ['updates' => ['enabled' => true, 'auto_merge' => true, 'deploy' => ['dev', 'prod', 'dev']]]);
-        self::assertSame(['enabled' => true, 'auto_merge' => true, 'deploy' => ['dev', 'prod']], $config->updates());
+        self::assertSame(['enabled' => true, 'auto_merge' => true, 'major' => true, 'deploy' => ['dev', 'prod']], $config->updates());
     }
 
     /**
