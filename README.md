@@ -58,6 +58,7 @@ updates:
 - In the repository, turn on *Settings > Actions > General > Allow GitHub Actions to create and approve pull requests*.
 - Add tests for what your site must be able to do: they are the only thing between an update and production.
 - A deploy ships everything on the main branch, not only the updates. Use `deploy: ['dev']` to keep going live by hand.
+- A known vulnerability without a fixed release does not hold back other updates. An update that would bring in a new one is refused.
 - The time is in `.github/workflows/updates.yml`: daily at 10:00, Europe/Prague.
 
 A project that was set up earlier gets nothing until it runs `init` again, which adds the missing files, and adds the setting itself. To run the browser tests on every pull request, it also sets `browser-tests: true` in `.github/workflows/ci.yml`.

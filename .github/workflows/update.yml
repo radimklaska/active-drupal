@@ -152,7 +152,27 @@ jobs:
         if: ${{ steps.settings.outputs.enabled == 'true' }}
         run: |
           set -euo pipefail
-          composer update --with-all-dependencies --prefer-dist --no-interaction --no-progress
+          # Ids of the advisories that apply to composer.lock. The exit code only says that there are some.
+          advisories() {
+            { composer audit --locked --no-dev --format=json || true; } | jq -r '[.advisories[]?[]?.advisoryId] | unique[]' | LC_ALL=C sort
+          }
+          advisories > "$RUNNER_TEMP/advisories-before.txt"
+          update=(composer update --with-all-dependencies --prefer-dist --no-interaction --no-progress)
+          if ! "${update[@]}"; then
+            # Composer refuses packages with known vulnerabilities. One without a fixed release
+            # would hold back every other update, security updates included. Malware stays blocked.
+            echo "::warning::Trying again and allowing packages with known vulnerabilities, because a fixed release may not exist yet."
+            COMPOSER_POLICY_ADVISORIES_BLOCK=0 "${update[@]}"
+          fi
+          advisories > "$RUNNER_TEMP/advisories-after.txt"
+          new="$(LC_ALL=C comm -13 "$RUNNER_TEMP/advisories-before.txt" "$RUNNER_TEMP/advisories-after.txt")"
+          if [ -n "$new" ]; then
+            echo "::error::The updates would bring in new known vulnerabilities: $(tr '\n' ' ' <<< "$new")"
+            exit 1
+          fi
+          if [ -s "$RUNNER_TEMP/advisories-after.txt" ]; then
+            echo "Known vulnerabilities that remain after the updates: $(paste -sd ' ' "$RUNNER_TEMP/advisories-after.txt")" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           if git diff --quiet -- composer.lock; then
             echo "Everything is up to date." | tee -a "$GITHUB_STEP_SUMMARY"
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -293,6 +313,8 @@ jobs:
       ref: ${{ needs.pull-request.outputs.commit }}
       php-version: ${{ inputs.php-version }}
       browser-tests: ${{ needs.prepare.outputs.browser-tests == 'true' }}
+      # The first job made sure that the updates add none.
+      fail-on-advisories: false
 
   merge:
     name: Merge the pull request

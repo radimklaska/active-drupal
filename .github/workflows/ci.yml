@@ -23,6 +23,10 @@ on:
         description: Install the site from the exported configuration in a throwaway database.
         type: boolean
         default: true
+      fail-on-advisories:
+        description: Fail when a dependency has a known vulnerability. Otherwise only warn.
+        type: boolean
+        default: true
       browser-tests:
         description: Run the project's Playwright tests against the installed site. Needs install-test.
         type: boolean
@@ -91,10 +95,8 @@ jobs:
           restore-keys: composer-${{ runner.os }}-${{ inputs.php-version }}-
 
       - name: Install dependencies
+        id: dependencies
         run: composer install --no-dev --prefer-dist --no-interaction --no-progress
-
-      - name: Look for known vulnerabilities in dependencies
-        run: composer audit --locked --no-dev
 
       - name: Check PHP syntax of the project's own code
         env:
@@ -205,3 +207,15 @@ jobs:
             ${{ inputs.working-directory }}/${{ inputs.browser-tests-directory }}/test-results
           retention-days: 7
           if-no-files-found: ignore
+
+      # Last, so that a vulnerability published today does not hide what the tests say.
+      - name: Look for known vulnerabilities in dependencies
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          FAIL: ${{ inputs.fail-on-advisories }}
+        run: |
+          set -euo pipefail
+          if ! composer audit --locked --no-dev; then
+            if [ "$FAIL" = true ]; then exit 1; fi
+            echo "::warning::Some dependencies have known vulnerabilities or are abandoned, see the log of this step."
+          fi
