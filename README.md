@@ -1,6 +1,6 @@
 # active-drupal
 
-Git-driven Drupal environments on low-cost SSH hosting: atomic releases, a preview per pull request, backups and sanitized data. Built for [Active24](https://www.active24.cz/) shared hosting, adaptable to other hosts with SSH.
+Git-driven Drupal environments on low-cost SSH hosting: atomic releases, a preview per pull request, backups and sanitized data. Built for [Active24](https://www.active24.cz/?ref=NT4vHVwwRw) shared hosting, adaptable to other hosts with SSH.
 
 > **Status:** early development. There is no tagged release yet, and settings may change until there is one.
 
