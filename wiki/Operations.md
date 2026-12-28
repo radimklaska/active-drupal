@@ -92,7 +92,15 @@ The **Watchdog** workflow runs once a day and can be started by hand. It checks,
 
 It also removes preview environments whose pull request is closed, and previews that saw no deploy for `previews.ttl_days` days.
 
-When a check fails, the run fails, and GitHub notifies the people who are set to be notified about failed workflow runs. GitHub turns scheduled workflows off in repositories without activity for 60 days; a push or a click on "Enable workflow" turns them on again.
+When a check fails, the run fails, and GitHub notifies the people who are set to be notified about failed workflow runs. It also goes to the priority channel in Slack or Discord, see below. GitHub turns scheduled workflows off in repositories without activity for 60 days; a push or a click on "Enable workflow" turns them on again.
+
+## Notifications
+
+The **Notifications** workflow reports finished runs to Slack, Discord or both. The priority channel gets failed runs and new pull requests of the updates that wait for a person, and also deploys to production and rollbacks of it. The normal channel gets the same for development and previews, and merged updates that were not deployed. A run with nothing to tell sends nothing.
+
+Each channel has a webhook, stored as a repository secret: see [[Secrets and settings]]. Without a priority webhook its messages go to the normal channel. Start the workflow by hand to send a test message to every channel.
+
+When a service refuses a message, the **Notifications** run fails. Deploys are not affected: the messages are sent after them, by a run of their own.
 
 ## Logs
 

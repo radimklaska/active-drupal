@@ -30,6 +30,8 @@ Files on the host that hold secrets are readable by the account only, and lie ou
 | `ACTIVE24_API_KEY`, `ACTIVE24_API_SECRET` | with `database.provision: active24` | Creating databases. |
 | `ACTIVE24_HOSTING_ID` | no | Which hosting to use, when the account has more than one. |
 | `PREVIEW_AUTH` | no | `user:password` for non-production sites. |
+| `SLACK_WEBHOOK`, `DISCORD_WEBHOOK` | no | Address of the webhook for the normal channel. See "Notifications" in [[Operations]]. |
+| `SLACK_WEBHOOK_PRIORITY`, `DISCORD_WEBHOOK_PRIORITY` | no | The same for the priority channel. |
 
 Workflows started by pull requests from forks do not receive secrets, and get no preview.
 

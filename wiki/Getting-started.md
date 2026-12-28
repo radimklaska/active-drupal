@@ -27,6 +27,7 @@ With DDEV, put `ddev` in front of `composer` and run the `init` command with `dd
 | `.github/workflows/deploy.yml` | Deploys: production from `main`, development from `dev`, previews for pull requests. |
 | `.github/workflows/operations.yml` | Backups, restores, rollbacks and other tasks, started by hand. |
 | `.github/workflows/watchdog.yml` | A daily health check. |
+| `.github/workflows/notifications.yml` | Messages to Slack and Discord. |
 | `.ddev/commands/host/pull-sanitized` | Loads the sanitized copy of production into DDEV. |
 | `.gitignore` | Created, or completed with the lines a Drupal project needs. |
 
@@ -95,6 +96,7 @@ In the repository: Settings, Secrets and variables, Actions. Or with the GitHub 
 | `DEPLOY_SSH_KNOWN_HOSTS` | The host keys of the server: the output of `ssh-keyscan -p PORT HOST`, after you compared the fingerprints with the ones your own SSH client trusts. |
 | `ACTIVE24_API_KEY`, `ACTIVE24_API_SECRET` | The API access from the Active24 account settings. |
 | `PREVIEW_AUTH` | `user:password` that the development and preview sites ask for. |
+| `SLACK_WEBHOOK`, `SLACK_WEBHOOK_PRIORITY`, `DISCORD_WEBHOOK`, `DISCORD_WEBHOOK_PRIORITY` | Optional: the webhooks of the channels that get notifications. |
 
 See [[Secrets and settings]] for what each one is used for.
 
