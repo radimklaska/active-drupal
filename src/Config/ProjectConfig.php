@@ -259,13 +259,14 @@ final class ProjectConfig
     /**
      * What the update workflow may do in this project. Without an "updates" section it does nothing.
      *
-     * @return array{enabled: bool, auto_merge: bool, deploy: list<string>}
+     * @return array{enabled: bool, auto_merge: bool, major: bool, deploy: list<string>}
      */
     public function updates(): array
     {
         $flags = [];
-        foreach (['enabled', 'auto_merge'] as $name) {
-            $value = $this->get('updates.' . $name, false);
+        // New major versions only ever get a pull request, so they need no separate consent.
+        foreach (['enabled' => false, 'auto_merge' => false, 'major' => true] as $name => $default) {
+            $value = $this->get('updates.' . $name, $default);
             if (!is_bool($value)) {
                 throw new ConfigException(sprintf('"updates.%s" must be true or false.', $name));
             }

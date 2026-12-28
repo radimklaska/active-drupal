@@ -55,6 +55,10 @@ on:
         description: 'What to do when pages look different from the development site: warn or fail.'
         type: string
         default: warn
+      artifact-suffix:
+        description: Added to the names of the artifacts. A run that calls this workflow more than once needs a different one each time.
+        type: string
+        default: ''
       toolkit-ref:
         description: Branch, tag or commit of radimklaska/active-drupal to use. Use the ref you call this workflow with.
         type: string
@@ -163,7 +167,7 @@ jobs:
         if: ${{ steps.data.outputs.available == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: development-database
+          name: development-database${{ inputs.artifact-suffix }}
           path: ${{ runner.temp }}/development.sql.gz.enc
           retention-days: 1
           if-no-files-found: error
@@ -191,7 +195,7 @@ jobs:
         if: ${{ (steps.pictures.outputs.pictures || '0') != '0' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: development-pictures
+          name: development-pictures${{ inputs.artifact-suffix }}
           path: ${{ runner.temp }}/pictures
           retention-days: 1
           if-no-files-found: error
@@ -222,7 +226,7 @@ jobs:
         if: ${{ needs.development.outputs.data == 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: development-database
+          name: development-database${{ inputs.artifact-suffix }}
           path: ${{ runner.temp }}/development
 
       # Before any code of the project runs. No later step gets the password.
@@ -356,7 +360,7 @@ jobs:
         if: ${{ steps.data.outcome == 'success' && (needs.development.outputs.pictures || '0') != '0' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: development-pictures
+          name: development-pictures${{ inputs.artifact-suffix }}
           path: ${{ runner.temp }}/pictures
 
       - name: Compare the pages with the development site
@@ -378,7 +382,7 @@ jobs:
         if: ${{ steps.visual.outputs.result == 'different' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: visual-report
+          name: visual-report${{ inputs.artifact-suffix }}
           path: ${{ steps.visual.outputs.report }}
           retention-days: 7
 
@@ -429,7 +433,7 @@ jobs:
         if: ${{ failure() && inputs.browser-tests }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report${{ inputs.artifact-suffix }}
           path: |
             ${{ inputs.working-directory }}/${{ inputs.browser-tests-directory }}/playwright-report
             ${{ inputs.working-directory }}/${{ inputs.browser-tests-directory }}/test-results

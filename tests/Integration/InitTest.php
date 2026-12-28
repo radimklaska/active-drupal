@@ -91,7 +91,7 @@ final class InitTest extends TestCase
             self::assertFileExists($project . '/.github/workflows/' . $workflow . '.yml');
         }
         // A new project gets updates that go live by themselves, and the tests they depend on.
-        self::assertSame(['enabled' => true, 'auto_merge' => true, 'deploy' => ['dev', 'prod']], $config->updates());
+        self::assertSame(['enabled' => true, 'auto_merge' => true, 'major' => true, 'deploy' => ['dev', 'prod']], $config->updates());
         self::assertFileExists($project . '/tests/playwright/package-lock.json');
         self::assertTrue($config->visual()['enabled']);
         self::assertTrue($config->refreshBeforeDeploy('dev'));

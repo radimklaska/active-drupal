@@ -1,7 +1,9 @@
-# Daily updates of Drupal core, modules and all other Composer packages. When
+# Updates of Drupal core, modules and all other Composer packages: daily, plus
+# security fixes every Wednesday night, right after Drupal releases them. When
 # there are any, they get a pull request. "updates" in active-drupal.yml says
 # whether it is merged once its tests pass, where it is deployed, or that
 # nothing happens at all. Merging needs Playwright tests of the project's own.
+# New major versions get a separate pull request that only a person can merge.
 #
 # Needs Settings > Actions > General > "Allow GitHub Actions to create and
 # approve pull requests".
@@ -9,12 +11,23 @@ name: Updates
 
 on:
   schedule:
+    # Everything, security fixes included. This keeps the site up to date, at a
+    # time when people are at work to notice and solve a problem.
     - cron: '0 10 * * *'
       timezone: Europe/Prague
+    # Security fixes only, so that they do not wait for the morning. Drupal
+    # publishes its security releases on Wednesdays from 16:00 to 22:00 UTC; this
+    # is half an hour later, in UTC because that window is:
+    # https://www.drupal.org/drupal-security-team/security-release-numbers-and-release-timing
+    - cron: '30 22 * * 3'
   workflow_dispatch:
     inputs:
       dry-run:
         description: Only show what would be updated
+        type: boolean
+        default: false
+      security-only:
+        description: Only security fixes
         type: boolean
         default: false
 
@@ -31,9 +44,12 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      # For the note that names what blocks a new major version.
+      issues: write
     with:
       php-version: '8.4'
       dry-run: ${{ inputs.dry-run || false }}
+      security-only: ${{ inputs.security-only || github.event.schedule == '30 22 * * 3' }}
     secrets:
       DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
       DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}

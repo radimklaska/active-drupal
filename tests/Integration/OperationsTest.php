@@ -285,7 +285,7 @@ final class OperationsTest extends TestCase
         self::assertSame('dev', $plan['development']);
         self::assertFalse($plan['refresh']);
         self::assertFalse($plan['visual']['enabled']);
-        self::assertSame(['enabled' => false, 'auto_merge' => false, 'deploy' => []], $plan['updates']);
+        self::assertSame(['enabled' => false, 'auto_merge' => false, 'major' => true, 'deploy' => []], $plan['updates']);
 
         // Without a commit the plan describes the environment only.
         self::assertSame(0, $sandbox->run($live, ['command' => 'release:plan', 'environment' => 'pr-12']), $sandbox->lastOutput);
