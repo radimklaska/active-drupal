@@ -228,6 +228,53 @@ final class ProjectConfigTest extends TestCase
     }
 
     /**
+     * @param list<string>         $deploy
+     * @param array<string, mixed> $expected
+     */
+    #[DataProvider('updateFlows')]
+    public function testUpdatesStartFromTheBranchThatGoesLive(?string $live, ?string $development, array $deploy, array $expected): void
+    {
+        $config = ProjectConfig::fromArray(self::minimal() + [
+            'environments' => ['dev' => ['type' => 'development', 'branch' => $development], 'prod' => ['type' => 'production', 'branch' => $live]],
+            'updates' => ['enabled' => true, 'auto_merge' => true, 'deploy' => $deploy],
+        ]);
+        self::assertSame(array_combine(['branch', 'development', 'deploy', 'deploy_development'], $expected), $config->updateFlow());
+    }
+
+    /**
+     * @return iterable<string, array{?string, ?string, list<string>, list<mixed>}>
+     */
+    public static function updateFlows(): iterable
+    {
+        yield 'no branches: one branch for everything' => [null, null, ['dev', 'prod'], [null, null, ['dev', 'prod'], []]];
+        yield 'like a hotfix' => ['main', 'dev', ['dev', 'prod'], ['main', 'dev', ['prod'], ['dev']]];
+        yield 'development is not deployed' => ['main', 'dev', ['prod'], ['main', 'dev', ['prod'], []]];
+        yield 'waiting for the next release' => ['main', 'dev', ['dev'], ['dev', 'dev', ['dev'], ['dev']]];
+        yield 'only production has a branch' => ['live', null, ['dev', 'prod'], ['live', null, ['dev', 'prod'], []]];
+    }
+
+    /**
+     * @param array<string, mixed> $environments
+     */
+    #[DataProvider('invalidBranches')]
+    public function testInvalidBranchesAreRefused(array $environments): void
+    {
+        $this->expectException(ConfigException::class);
+        ProjectConfig::fromArray(self::minimal() + ['environments' => $environments]);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function invalidBranches(): iterable
+    {
+        yield 'an option for git' => [['prod' => ['branch' => '--force']]];
+        yield 'a range' => [['prod' => ['branch' => 'a..b']]];
+        yield 'not a word' => [['prod' => ['branch' => true]]];
+        yield 'one branch for two' => [['prod' => ['branch' => 'main'], 'dev' => ['branch' => 'main']]];
+    }
+
+    /**
      * @param array<string, mixed> $updates
      */
     #[DataProvider('invalidUpdates')]

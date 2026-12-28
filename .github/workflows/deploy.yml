@@ -163,6 +163,29 @@ jobs:
           name: release-${{ inputs.environment }}
           path: ${{ runner.temp }}/artifact
 
+      # Git has to tell what is live: an environment with a branch gets nothing that is not on it.
+      - name: Check that the commit is on the branch of the environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          plan="$RUNNER_TEMP/artifact/release-plan.json"
+          branch="$(jq -r '.branch // empty' "$plan")"
+          commit="$(jq -r '.commit' "$plan")"
+          if [ -z "$branch" ]; then
+            echo "This environment follows no branch."
+            exit 0
+          fi
+          if ! [[ "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Unexpected branch or commit in the plan."
+            exit 1
+          fi
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$commit...$branch" --jq .status)"
+          case "$status" in
+            identical|ahead) echo "$commit is on $branch." ;;
+            *) echo "::error::Commit $commit is not on the branch \"$branch\", so it cannot be deployed here. Merge it first."; exit 1 ;;
+          esac
+
       - name: Unpack the release
         run: |
           set -euo pipefail

@@ -59,7 +59,9 @@ final class ReleasePlanCommand extends BaseCommand
         } elseif ($commit !== '') {
             $release = ReleaseId::create($commit);
         }
-        $ref = substr((string) preg_replace('#[^A-Za-z0-9._/-]#', '', (string) $input->getOption('ref')), 0, 200);
+        // A workflow can deploy a branch it was not started from, as the updates do.
+        $ref = $config->branches()[$environment->name] ?? (string) $input->getOption('ref');
+        $ref = substr((string) preg_replace('#[^A-Za-z0-9._/-]#', '', $ref), 0, 200);
 
         $root = $config->hostRoot . '/' . $config->project;
         $envDir = $root . '/envs/' . $environment->name;
@@ -85,6 +87,9 @@ final class ReleasePlanCommand extends BaseCommand
             'release' => $release,
             'commit' => $commit,
             'ref' => $ref,
+            // The Git branch this environment follows, and those of all environments.
+            'branch' => $config->branches()[$environment->name] ?? null,
+            'branches' => (object) $config->branches(),
             'url' => $environment->url(),
             'adapter' => $config->adapter,
             'php' => $config->hostPhp,
@@ -110,6 +115,7 @@ final class ReleasePlanCommand extends BaseCommand
             'previews' => ['enabled' => $config->previewsEnabled, 'max' => $config->previewsMax, 'ttl_days' => $config->previewsTtlDays],
             'backup' => ['enabled' => (bool) $config->get('backup.enabled', true), 'max_age_hours' => $config->int('backup.max_age_hours', 36, 1, 10000)],
             'updates' => $config->updates(),
+            'update_flow' => $config->updateFlow(),
             'install' => ['arguments' => $config->installArguments(), 'post' => $config->installPostSteps()],
         ];
         if ($input->getOption('write')) {

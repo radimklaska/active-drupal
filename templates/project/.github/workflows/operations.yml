@@ -49,6 +49,8 @@ jobs:
       environment: ${{ inputs.environment }}
       argument: ${{ inputs.argument }}
       confirm: ${{ inputs.confirm }}
+      # The settings production runs with.
+      config-ref: main
     secrets:
       DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
       DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}

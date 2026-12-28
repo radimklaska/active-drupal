@@ -4,6 +4,8 @@
 # whether it is merged once its tests pass, where it is deployed, or that
 # nothing happens at all. Merging needs Playwright tests of the project's own.
 # New major versions get a separate pull request that only a person can merge.
+# The automatic ones start from main, go live and are merged into dev. The major
+# ones go to dev.
 #
 # Needs Settings > Actions > General > "Allow GitHub Actions to create and
 # approve pull requests".
