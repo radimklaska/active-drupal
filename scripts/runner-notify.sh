@@ -49,7 +49,12 @@ RENDER='
   def slack: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
   def discord: gsub("(?<c>[\\\\*_~`|<>\\[\\]()#])"; "\\\(.c)");
   def slack_link: (.text | flat(300) | slack) as $text | if .url then "<\(.url)|\($text)>" else $text end;
-  def discord_link: (.text | flat(300) | discord) as $text | if .url then "[\($text)](<\(.url)>)" else $text end;
+  # Discord shows a link as plain text when its text holds an address.
+  def discord_link: (.text | flat(300) | discord) as $text
+    | if .url == null then $text
+      elif .text == .url then "<\(.url)>"
+      elif .text | contains("://") then "\($text) <\(.url)>"
+      else "[\($text)](<\(.url)>)" end;
   def slack_text: ["\(.icon) *\({text: .title, url} | slack_link)*", (.lines[] | "• " + slack_link)] | join("\n");
   def discord_text: ["\(.icon) **\({text: .title, url} | discord_link)**", (.lines[] | "- " + discord_link)] | join("\n");
   # Discord refuses more than 2000 characters.
