@@ -9,6 +9,7 @@
 #   - the newest production backup is older than backup.max_age_hours
 #   - the TLS certificate of production expires within 14 days
 #   - an environment that follows a branch does not serve what is on that branch
+#   - such a branch can be deleted or rewritten, or production's can be pushed to without a pull request
 # and it removes preview environments whose pull request is closed or that
 # were not deployed to for previews.ttl_days.
 #
@@ -131,6 +132,25 @@ while IFS=$'\t' read -r name type url protected maintenance release backup_at ac
     fi
   fi
 done < <(printf '%s' "$status" | jq -r '.environments[] | [.name, .type, (.url // "null"), (.protected | tostring), (.maintenance | tostring), (.release // "null"), (.last_backup_at // "null"), (.last_activity // "null")] | @tsv')
+
+if [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && command -v gh >/dev/null 2>&1; then
+  while IFS=$'\t' read -r name branch; do
+    needed='["deletion","non_fast_forward"]'
+    if [ "$name" = "$PLAN_PRODUCTION" ]; then needed='["deletion","non_fast_forward","pull_request"]'; fi
+    # Shows the rules of rulesets. The older branch protection rules only say that they exist.
+    missing="$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/$branch" 2>/dev/null \
+      | jq -r --argjson needed "$needed" '$needed - [.[].type] | join(", ")' 2>/dev/null || printf 'unknown')"
+    if [ "$missing" = unknown ]; then
+      warn "Could not read the protection of the branch \"$branch\"."
+    elif [ -z "$missing" ]; then
+      ok "the branch \"$branch\" is protected"
+    elif [ "$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --jq .protection.enabled 2>/dev/null || true)" = true ]; then
+      ok "the branch \"$branch\" has a branch protection rule"
+    else
+      problem "the branch \"$branch\" is not fully protected on GitHub (missing: $missing). Run \"vendor/bin/active-drupal init\" again where the gh tool is signed in as an administrator of the repository"
+    fi
+  done < <(jq -r '(.branches // {}) | to_entries[] | [.key, .value] | @tsv' "$plan_file")
+fi
 
 limit="$(printf '%s' "$status" | jq -r '.disk.limit_mb // empty')"
 used="$(printf '%s' "$status" | jq -r '.disk.account_kb // empty')"

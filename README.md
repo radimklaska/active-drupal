@@ -54,14 +54,20 @@ Two branches stay for good, and each is one environment:
 | `dev` | Development | Pull requests, and what went live without passing through `dev` |
 
 - **A change** starts from `dev` and goes back to `dev` with a pull request, which has a preview.
-- **A release** is a pull request from `dev` to `main`. Merging it deploys production. Use a merge commit, not squash or rebase: otherwise the two branches lose their common history and the next release has conflicts.
+- **A release** is a pull request from `dev` to `main`. Merging it deploys production. It has to be a merge commit, not squash or rebase: otherwise the two branches lose their common history and the next release has conflicts.
 - **A hotfix** starts from `main` and goes back to `main` with a pull request. Automatic updates, security fixes included, work the same way. The daily `Updates` run merges what is new on `main` into `dev`, or opens a pull request when there are conflicts.
 - **What went live, and when:** `git log --first-parent main`. A deploy refuses a commit that is not on the branch of the environment.
 - **A rollback** with the `Operations` workflow is for emergencies, because Git does not know about it. Revert the change on `main` as well. When a deploy fails, the site stays on the release before, although `main` has moved on. The daily `Watchdog` run fails as long as a site does not serve what is on its branch.
 
-Make `dev` the default branch on GitHub, so that new pull requests go there, and protect both branches from deletion and force pushes. GitHub then runs the scheduled workflows from `dev`.
+`init` sets this up on GitHub when the [gh](https://cli.github.com/) tool is signed in as an administrator of the repository and both branches exist there:
 
-A project that was set up earlier keeps deploying the way it did. To change it: put `branch: main` and `branch: dev` under the environments in `active-drupal.yml`, take over the new `deploy.yml`, `ci.yml`, `operations.yml` and `watchdog.yml` from `templates/project/.github/workflows`, merge that into `main`, which deploys production, and create `dev` from `main`.
+- Neither branch can be deleted or force-pushed.
+- `main` changes only through pull requests, with a merge commit. No approval is needed, so one person can work alone. Nobody can push to it directly.
+- `dev` becomes the default branch, so that new pull requests go there. GitHub then runs the scheduled workflows from `dev`.
+
+It adds what is missing and leaves existing rules alone. The daily `Watchdog` run checks the protection and fails when some of it is missing. Do not make status checks required on `main`: the pull requests of the automatic updates have none of their own and could not be merged.
+
+A project that was set up earlier keeps deploying the way it did. To change it: put `branch: main` and `branch: dev` under the environments in `active-drupal.yml`, take over the new `deploy.yml`, `ci.yml`, `operations.yml` and `watchdog.yml` from `templates/project/.github/workflows`, merge that into `main`, which deploys production, create `dev` from `main`, and run `init` again for the settings on GitHub.
 
 ### Automatic updates
 

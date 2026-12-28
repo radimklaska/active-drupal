@@ -7,6 +7,7 @@ namespace ActiveDrupal\Command;
 use ActiveDrupal\Application;
 use ActiveDrupal\Config\ProjectConfig;
 use ActiveDrupal\Host\Shell;
+use ActiveDrupal\Service\BranchProtection;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -33,7 +34,7 @@ final class InitCommand extends BaseCommand
             ->addOption('domain', null, InputOption::VALUE_REQUIRED, 'Domain of the production site, e.g. example.com')
             ->addOption('force', null, InputOption::VALUE_NONE, 'Overwrite files that already exist')
             ->addOption('no-github', null, InputOption::VALUE_NONE, 'Do not change the settings of the GitHub repository')
-            ->setHelp('Run it in the root of a Composer-based Drupal project. Existing files are left alone unless --force is given. With the gh tool signed in as an administrator of the repository, it also lets GitHub Actions open pull requests, which the automatic updates need.');
+            ->setHelp('Run it in the root of a Composer-based Drupal project. Existing files are left alone unless --force is given. With the gh tool signed in as an administrator of the repository, it also lets GitHub Actions open pull requests, which the automatic updates need, protects the branches of the environments and makes the development branch the default one.');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -90,8 +91,12 @@ final class InitCommand extends BaseCommand
             $output->writeln("           every machine uses the same one:  \$settings['config_sync_directory'] = '../config/sync';");
         }
 
-        if (ProjectConfig::load($projectDir . '/' . ProjectConfig::FILE_NAME)->updates()['enabled'] && !$input->getOption('no-github')) {
-            $this->allowPullRequests($projectDir, $output);
+        $config = ProjectConfig::load($projectDir . '/' . ProjectConfig::FILE_NAME);
+        if (!$input->getOption('no-github')) {
+            if ($config->updates()['enabled']) {
+                $this->allowPullRequests($projectDir, $output);
+            }
+            $this->protectBranches($config, $projectDir, $output);
         }
 
         $output->writeln('');
@@ -101,7 +106,7 @@ final class InitCommand extends BaseCommand
         $output->writeln('     extra.drupal-scaffold.allowed-packages, then run "composer install".');
         $output->writeln('  3. Commit settings.php and the exported configuration and add the repository secrets.');
         $output->writeln('     Pushing <info>dev</info> deploys development, pushing <info>main</info> deploys production. Start with dev,');
-        $output->writeln('     and make it the default branch on GitHub, so that pull requests go there.');
+        $output->writeln('     then run "init" again: it protects both branches on GitHub and makes dev the default one.');
         $output->writeln('  4. Add Playwright tests of your own to <info>tests/playwright/specs</info>. Automatic updates stay');
         $output->writeln('     inactive until there are some; starter.spec.ts does not count.');
         $output->writeln('See https://github.com/radimklaska/active-drupal/wiki/Getting-started');
@@ -148,6 +153,35 @@ final class InitCommand extends BaseCommand
         $output->writeln('           repository, under Settings > Actions > General > Workflow permissions, turn on "Allow GitHub');
         $output->writeln('           Actions to create and approve pull requests". Or sign in with "gh auth login" as an');
         $output->writeln('           administrator of the repository and run "init" again.');
+    }
+
+    /**
+     * Protects the branches that are environments, and sends new pull requests to development.
+     */
+    private function protectBranches(ProjectConfig $config, string $projectDir, OutputInterface $output): void
+    {
+        $protection = new BranchProtection(new Shell(), $projectDir);
+        $results = $protection->protect($config);
+        $production = $config->branches()[$config->productionEnvironment() ?? ''] ?? null;
+        foreach ($results as $branch => $result) {
+            $output->writeln(match ($result) {
+                'kept' => sprintf('  <comment>kept</comment>     GitHub setting: the branch "%s" is protected', $branch),
+                'updated' => sprintf('  <info>updated</info>  GitHub setting: the branch "%s" is now protected', $branch),
+                'absent' => sprintf('  <comment>note</comment>     The branch "%s" was not found on GitHub. Push it, then run "init" again to protect it.', $branch),
+                'failed' => sprintf('  <comment>note</comment>     The branch "%s" could not be protected from here. Under Settings > Rules > Rulesets, add a', $branch)
+                    . "\n           branch ruleset for it that restricts deletions and blocks force pushes"
+                    . ($branch === $production ? ", and that requires a\n           pull request with \"Merge\" as the only merge method." : '.'),
+            });
+        }
+        $development = $config->updateFlow()['development'];
+        if ($production === null || $development === null || !in_array($results[$development] ?? '', ['kept', 'updated'], true)) {
+            return;
+        }
+        $output->writeln(match ($protection->makeDefault($development, $production)) {
+            'kept' => '  <comment>kept</comment>     GitHub setting: the default branch',
+            'updated' => sprintf('  <info>updated</info>  GitHub setting: "%s" is now the default branch, so that pull requests go there', $development),
+            'failed' => sprintf('  <comment>note</comment>     Make "%s" the default branch under Settings > General, so that pull requests go there.', $development),
+        });
     }
 
     /**
