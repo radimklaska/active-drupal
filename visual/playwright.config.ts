@@ -18,6 +18,8 @@ export default defineConfig({
   outputDir: `${output}/results`,
   snapshotPathTemplate: `${pictures}/{projectName}/{arg}{ext}`,
   forbidOnly: true,
+  // On GitHub, Playwright would copy the commit, its author and the pull request's diff into the report.
+  captureGitInfo: { commit: false, diff: false },
   // One page after the other: shared hosting turns requests away when many arrive at once.
   workers: 1,
   timeout: 180_000,
