@@ -73,4 +73,71 @@ final class DrushTest extends TestCase
         self::assertStringContainsString("exec '" . PHP_BINARY . "'", (string) file_get_contents($pathDir . '/php'));
         self::assertSame(['php'], array_values(array_diff((array) scandir($pathDir), ['.', '..'])));
     }
+
+    /**
+     * @param list<string> $arguments
+     * @param list<string> $expected
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('commandsForDr')]
+    public function testDrush15RunsAsDrWithItsOwnOptions(array $arguments, array $expected): void
+    {
+        $release = $this->drush15();
+        $report = json_decode((new Drush(new Shell(), PHP_BINARY))->mustRun($release, '/e', 'https://example.com', $arguments, false)->output, true);
+
+        self::assertSame($release . '/vendor/bin/dr', $report['script']);
+        self::assertSame(['--no-interaction', '--url=https://example.com', ...str_replace('%release%', $release, $expected)], $report['arguments']);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, list<string>}>
+     */
+    public static function commandsForDr(): iterable
+    {
+        yield 'no --yes, which "deploy" refuses' => [['deploy', '--yes'], ['deploy']];
+        yield 'other options stay' => [['sql:sanitize', '-y', '--sanitize-email=no'], ['sql:sanitize', '--sanitize-email=no']];
+        yield 'renamed option' => [['--uri=https://other.example', 'user:login'], ['--url=https://other.example', 'user:login']];
+        yield 'script of the project' => [['php:script', 'scripts/content.php'], ['php:script', '%release%/scripts/content.php']];
+        yield 'script elsewhere' => [['php:script', '/toolkit/align.php'], ['php:script', '/toolkit/align.php']];
+        yield 'code is not touched' => [['php:eval', 'print "--yes";'], ['php:eval', 'print "--yes";']];
+    }
+
+    public function testDrush15InstallsSitesWithTheScriptOfTheToolkit(): void
+    {
+        // Not a Drupal site, so the script refuses. That it answers is what counts here.
+        $result = (new Drush(new Shell(), PHP_BINARY))->run($this->drush15(), '/e', null, ['site:install', '--existing-config', '--yes'], false);
+
+        self::assertSame(1, $result->exitCode);
+        self::assertStringContainsString('--root must name the web root of a Drupal site', $result->errorOutput);
+    }
+
+    public function testShellScriptIsNeverTakenForDrush(): void
+    {
+        // PHP would print the script and report success, and the deploy would go on without its database updates.
+        $drush = new Drush(new Shell(), PHP_BINARY);
+        $release = $this->release('/vendor/bin/drush');
+        self::assertStringContainsString('no Drush that can be run', (string) $drush->problem($release));
+
+        $this->expectExceptionMessage('no Drush that can be run');
+        $drush->run($release, '/e', null, ['deploy'], false);
+    }
+
+    public function testDrNeedsTheRuntimeOfSymfony(): void
+    {
+        $drush = new Drush(new Shell(), PHP_BINARY);
+        $release = $this->drush15();
+        self::assertStringContainsString('symfony/runtime', (string) $drush->problem($release));
+
+        file_put_contents($release . '/vendor/autoload_runtime.php', '<?php');
+        self::assertNull($drush->problem($release));
+        self::assertNull($drush->problem($this->release('/vendor/bin/drush', '/vendor/bin/drush.php')), 'Drush 13 does not need it.');
+    }
+
+    private function drush15(): string
+    {
+        // "drush" is only a script that says to call "dr" instead.
+        $release = $this->release('/vendor/bin/drush', '/vendor/drush/drush/drush', '/vendor/bin/dr', '/scripts/content.php');
+        file_put_contents($release . '/vendor/bin/dr', "#!/usr/bin/env php\n" . self::REPORT);
+
+        return $release;
+    }
 }

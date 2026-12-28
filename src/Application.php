@@ -42,6 +42,7 @@ final class Application extends ConsoleApplication
             new Command\SyncCommand(),
             new Command\CronCommand(),
             new Command\DrushCommand(),
+            new Command\LocalDrushCommand(),
             new Command\SecretCommand(),
             new Command\MaintenanceCommand(),
             new Command\DatabaseRegisterCommand(),

@@ -175,15 +175,19 @@ jobs:
 
       - name: Install the site as it is now
         if: ${{ steps.settings.outputs.active == 'true' }}
+        env:
+          ACTIVE_DRUPAL_PROJECT_DIR: ${{ github.workspace }}
         run: |
           set -euo pipefail
+          # The toolkit knows how to run every supported version of Drush.
+          drush() { php .active-drupal-toolkit/bin/active-drupal drush:local -- "$@"; }
           composer install --prefer-dist --no-interaction --no-progress
           mapfile -t arguments < <(jq -r '.install.arguments[]' "$RUNNER_TEMP/plan.json")
-          vendor/bin/drush site:install "${arguments[@]}" --yes \
+          drush site:install "${arguments[@]}" --yes \
             --db-url=mysql://drupal:drupal@127.0.0.1:3306/drupal --account-pass="$(openssl rand -hex 16)"
-          vendor/bin/drush php:script vendor/radimklaska/active-drupal/drupal/align-site-uuid.php
-          vendor/bin/drush deploy --yes
-          vendor/bin/drush config:import --yes
+          drush php:script vendor/radimklaska/active-drupal/drupal/align-site-uuid.php
+          drush deploy --yes
+          drush config:import --yes
 
       - name: Update the packages
         id: update
@@ -237,11 +241,14 @@ jobs:
         if: ${{ steps.update.outputs.changed == 'true' }}
         # A new major version may need work first. Its pull request is the place for that.
         continue-on-error: ${{ inputs.kind == 'major' }}
+        env:
+          ACTIVE_DRUPAL_PROJECT_DIR: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          vendor/bin/drush updatedb --yes
-          vendor/bin/drush cache:rebuild
-          vendor/bin/drush config:export --yes
+          drush() { php .active-drupal-toolkit/bin/active-drupal drush:local -- "$@"; }
+          drush updatedb --yes
+          drush cache:rebuild
+          drush config:export --yes
 
       - name: Update the test tools along with the site
         if: ${{ steps.update.outputs.changed == 'true' && inputs.kind == 'compatible' && steps.settings.outputs.browser-tests == 'true' }}
