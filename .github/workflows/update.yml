@@ -60,8 +60,36 @@ env:
   UPDATE_BRANCH: active-drupal/updates
 
 jobs:
+  permission:
+    name: Check the repository setting
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      missing: ${{ steps.ask.outputs.missing }}
+    steps:
+      - name: Ask whether workflows may open pull requests
+        id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # Only an administrator can read the setting. So ask for a pull request that cannot
+          # exist, from a branch into itself, and see what GitHub objects to.
+          answer="$(gh api "repos/$GITHUB_REPOSITORY/pulls" --raw-field title=Check \
+            --raw-field head="$BRANCH" --raw-field base="$BRANCH" 2>&1)" || true
+          case "$answer" in
+            *'not permitted to create'*) echo "missing=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "missing=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+          printf '%s\n' "$answer"
+
   prepare:
     name: Look for updates
+    needs: permission
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -111,6 +139,8 @@ jobs:
         id: settings
         env:
           ACTIVE_DRUPAL_PROJECT_DIR: ${{ github.workspace }}
+          SETTING_MISSING: ${{ needs.permission.outputs.missing }}
+          DRY_RUN: ${{ inputs.dry-run }}
         run: |
           set -euo pipefail
           composer install --no-dev --no-interaction --no-progress --no-scripts --no-plugins --working-dir=.active-drupal-toolkit
@@ -131,6 +161,15 @@ jobs:
             active=false
             reason='Automatic updates are inactive: this project has no Playwright tests of its own yet. Add some to tests/playwright/specs, next to starter.spec.ts, which does not count. Or set updates.auto_merge to false in active-drupal.yml to get pull requests that you merge yourself.'
             echo "::warning title=Automatic updates are inactive::$reason"
+          fi
+          if [ "$enabled" = true ] && [ "$SETTING_MISSING" = true ]; then
+            help="This repository does not let workflows open pull requests. Turn on \"Allow GitHub Actions to create and approve pull requests\" at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/settings/actions, or run \"vendor/bin/active-drupal init\" again on a machine where the gh tool is signed in as an administrator of the repository."
+            echo "$help" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$active" = true ] && [ "$DRY_RUN" != true ]; then
+              echo "::error title=A repository setting is missing::$help"
+              exit 1
+            fi
+            echo "::warning title=A repository setting is missing::$help"
           fi
           {
             echo "active=$active"
@@ -291,12 +330,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET: ${{ inputs.branch || github.event.repository.default_branch }}
+          AUTO_MERGE: ${{ needs.prepare.outputs.auto-merge }}
         run: |
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch --create "$UPDATE_BRANCH"
-          git commit --quiet --message 'Update Drupal core, modules and other packages'
+          message=(--message 'Update Drupal core, modules and other packages')
+          if [ "$AUTO_MERGE" = true ]; then
+            # Everything is tested here. Without this GitHub also prepares the workflows that
+            # listen to pull requests and holds them until a person approves them, for nothing.
+            # When a person merges the pull request, they stay useful: one of them is the preview.
+            message+=(--message '[skip ci] The Updates workflow tests this commit.')
+          fi
+          git commit --quiet "${message[@]}"
           git push --force origin "HEAD:refs/heads/$UPDATE_BRANCH"
           title='Update Drupal core, modules and other packages'
           number="$(gh pr list --head "$UPDATE_BRANCH" --base "$TARGET" --state open --json number,isCrossRepository --jq 'map(select(.isCrossRepository | not))[0].number // empty')"
@@ -304,7 +351,7 @@ jobs:
             gh pr edit "$number" --body-file "$RUNNER_TEMP/body.md"
           else
             if ! gh pr create --head "$UPDATE_BRANCH" --base "$TARGET" --title "$title" --body-file "$RUNNER_TEMP/body.md"; then
-              echo "::error::The pull request could not be opened. Turn on Settings > Actions > General > Allow GitHub Actions to create and approve pull requests."
+              echo "::error::The pull request could not be opened. If GitHub says that it is not permitted, turn on \"Allow GitHub Actions to create and approve pull requests\" at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/settings/actions."
               exit 1
             fi
             number="$(gh pr list --head "$UPDATE_BRANCH" --base "$TARGET" --state open --json number --jq '.[0].number')"

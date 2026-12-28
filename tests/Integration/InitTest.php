@@ -17,8 +17,44 @@ final class InitTest extends TestCase
         tearDown as private removeTempDir;
     }
 
+    private string $path = '';
+
+    /** The settings the pretended GitHub repository has; null when gh cannot reach it. */
+    private function pretendGitHub(?string $settings, bool $mayChange = true): string
+    {
+        $directory = $this->tempDir() . '/gh';
+        if (!is_dir($directory)) {
+            mkdir($directory);
+        }
+        @unlink($directory . '/settings');
+        if ($settings !== null) {
+            file_put_contents($directory . '/settings', $settings);
+        }
+        file_put_contents($directory . '/gh', "#!/bin/sh\ncd " . escapeshellarg($directory) . "\n" . <<<'SH'
+            echo "$*" >> calls
+            [ -f settings ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+            case "$*" in
+              *PUT*) [ -f read-only ] && exit 1; sed -i 's/false/true/' settings ;;
+              *) cat settings ;;
+            esac
+            SH);
+        chmod($directory . '/gh', 0755);
+        $mayChange ? @unlink($directory . '/read-only') : touch($directory . '/read-only');
+        putenv('PATH=' . $directory . ':' . $this->path);
+
+        return $directory;
+    }
+
+    protected function setUp(): void
+    {
+        // Tests must not reach GitHub, also where gh is installed and signed in.
+        $this->path = (string) getenv('PATH');
+        $this->pretendGitHub(null);
+    }
+
     protected function tearDown(): void
     {
+        putenv('PATH=' . $this->path);
         putenv('ACTIVE_DRUPAL_PROJECT_DIR');
         $this->removeTempDir();
     }
@@ -111,5 +147,43 @@ final class InitTest extends TestCase
             self::assertStringNotContainsString('__PROJECT__', (string) file_get_contents((string) $file), (string) $file);
             self::assertStringNotContainsString('__DOMAIN__', (string) file_get_contents((string) $file), (string) $file);
         }
+    }
+
+    public function testLetsGitHubActionsOpenPullRequests(): void
+    {
+        $project = $this->tempDir() . '/site';
+        mkdir($project);
+        $options = ['--project' => 'site', '--domain' => 'example.org'];
+
+        // Without access to the repository, for example before it exists, it says what to do.
+        self::assertStringContainsString('could not be turned on from here', $this->init($project, $options));
+
+        // An administrator gets it turned on. The other setting is sent as it was.
+        $gh = $this->pretendGitHub('{"default_workflow_permissions":"write","can_approve_pull_request_reviews":false}');
+        self::assertStringContainsString('may now create pull requests', $this->init($project, $options));
+        self::assertStringContainsString('PUT --field can_approve_pull_request_reviews=true --raw-field default_workflow_permissions=write', (string) file_get_contents($gh . '/calls'));
+
+        // The next run finds it on and changes nothing.
+        unlink($gh . '/calls');
+        self::assertStringContainsString('GitHub Actions may create pull requests', $this->init($project, $options));
+        self::assertStringNotContainsString('PUT', (string) file_get_contents($gh . '/calls'));
+
+        // An organization can refuse the change.
+        $this->pretendGitHub('{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}', false);
+        self::assertStringContainsString('could not be turned on from here', $this->init($project, $options));
+    }
+
+    public function testLeavesGitHubAloneWhenItIsNotNeeded(): void
+    {
+        $project = $this->tempDir() . '/site';
+        mkdir($project);
+        $gh = $this->pretendGitHub('{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}');
+
+        $this->init($project, ['--project' => 'site', '--domain' => 'example.org', '--no-github' => true]);
+        self::assertFileDoesNotExist($gh . '/calls');
+
+        file_put_contents($project . '/active-drupal.yml', "project: site\ndomain: example.org\n");
+        $this->init($project, ['--project' => 'site', '--domain' => 'example.org']);
+        self::assertFileDoesNotExist($gh . '/calls');
     }
 }
