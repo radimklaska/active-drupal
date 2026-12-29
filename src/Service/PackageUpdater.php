@@ -55,7 +55,14 @@ final class PackageUpdater
             default => throw new \InvalidArgumentException(sprintf('Unknown kind of update: %s.', $kind)),
         };
 
-        return ['changed' => $this->files() !== $before] + $result;
+        $after = $this->files();
+        $changed = $after[0] !== $before[0] || self::installed($after[1]) !== self::installed($before[1]);
+        if (!$changed && $after !== $before) {
+            ($this->log)('Only the information about packages in composer.lock changed, such as a date. That is no update, so it stays as it was.');
+            $this->restore($before);
+        }
+
+        return ['changed' => $changed] + $result;
     }
 
     /**
@@ -297,6 +304,26 @@ final class PackageUpdater
     private function corePackages(): array
     {
         return array_values(array_filter(array_keys($this->locked()), self::isCore(...)));
+    }
+
+    /**
+     * What Composer installs from a lock file, without what the file only tells about the packages.
+     *
+     * @return array<string, array<string, array{mixed, mixed, mixed}>>
+     */
+    private static function installed(string $lock): array
+    {
+        $lock = json_decode($lock, true, 512, JSON_THROW_ON_ERROR);
+        $installed = [];
+        foreach (['packages', 'packages-dev'] as $section) {
+            $installed[$section] = [];
+            foreach ($lock[$section] ?? [] as $package) {
+                $installed[$section][$package['name']] = [$package['version'], $package['source'] ?? null, $package['dist'] ?? null];
+            }
+            ksort($installed[$section]);
+        }
+
+        return $installed;
     }
 
     /**
