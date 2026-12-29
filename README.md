@@ -93,7 +93,7 @@ What happens depends on the kind of update:
 
 There are two schedules, both in `.github/workflows/updates.yml`:
 
-- **Daily at 10:00, Europe/Prague: all updates**, security fixes included. This run keeps the site up to date. It is in office hours on purpose, so that people are there to pick up on any problems.
+- **Daily at 10:00, Europe/Prague: all updates**, security fixes included. It counts as an update when a package gets a new version or commit; when only dates or descriptions in `composer.lock` change, nothing is released. This run keeps the site up to date. It is in office hours on purpose, so that people are there to pick up on any problems.
 - **Wednesdays at 22:30 UTC: security fixes only.** Drupal publishes security releases [on Wednesdays between 16:00 and 22:00 UTC](https://www.drupal.org/drupal-security-team/security-release-numbers-and-release-timing), for core usually on the third Wednesday of the month. This run follows half an hour later (23:30 in Prague in winter, 0:30 on Thursday in summer), so that a fix does not wait for the morning. It tests, merges and deploys like the daily one. Highly critical fixes can come outside that window; start the workflow by hand with *Only security fixes* for those.
 
 - `init` turns on the repository setting *Allow GitHub Actions to create and approve pull requests* when the [gh](https://cli.github.com/) tool is signed in as an administrator of the repository. Otherwise turn it on yourself under *Settings > Actions > General*. The daily run checks it first and says when it is missing. `init --no-github` leaves the settings alone.

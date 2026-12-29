@@ -59,6 +59,21 @@ final class PackageUpdaterTest extends TestCase
     }
 
     /**
+     * Publishes a commit of the branch "main".
+     */
+    private function develop(string $name, string $commit, string $time): void
+    {
+        $this->release($name, []);
+        file_put_contents($this->repository . '/p2/' . $name . '~dev.json', json_encode(['packages' => [$name => [[
+            'name' => $name,
+            'version' => 'dev-main',
+            'type' => 'library',
+            'time' => $time,
+            'source' => ['type' => 'git', 'url' => 'https://example.com/toolkit.git', 'reference' => str_repeat($commit, 40)],
+        ]]]]));
+    }
+
+    /**
      * Locks exactly the given versions, then sets the constraints of the project.
      *
      * @param array<string, string> $locked
@@ -126,6 +141,29 @@ final class PackageUpdaterTest extends TestCase
         self::assertTrue($this->update(PackageUpdater::COMPATIBLE)['changed']);
         self::assertEquals(['drupal/core' => '11.6.0', 'acme/library' => '1.2.0'], $this->locked());
         self::assertFalse($this->update(PackageUpdater::COMPATIBLE)['changed']);
+    }
+
+    public function testCorrectedDateIsNoUpdate(): void
+    {
+        $this->develop('acme/toolkit', 'a', '2026-12-28T20:53:36+00:00');
+        $this->project(['acme/toolkit' => 'dev-main'], ['acme/toolkit' => 'dev-main']);
+        $before = (string) file_get_contents($this->project . '/composer.lock');
+
+        $this->develop('acme/toolkit', 'a', '2026-12-28T22:07:53+00:00');
+        self::assertFalse($this->update(PackageUpdater::COMPATIBLE)['changed']);
+        self::assertSame($before, file_get_contents($this->project . '/composer.lock'));
+    }
+
+    public function testNewCommitOfABranchIsAnUpdate(): void
+    {
+        $this->develop('acme/toolkit', 'a', '2026-12-28T20:53:36+00:00');
+        $this->project(['acme/toolkit' => 'dev-main'], ['acme/toolkit' => 'dev-main']);
+
+        $this->develop('acme/toolkit', 'b', '2026-12-28T22:07:53+00:00');
+        self::assertTrue($this->update(PackageUpdater::COMPATIBLE)['changed']);
+        $lock = (string) file_get_contents($this->project . '/composer.lock');
+        self::assertStringContainsString(str_repeat('b', 40), $lock);
+        self::assertStringContainsString('2026-12-28T22:07:53', $lock);
     }
 
     public function testVulnerablePackageWithoutAFixHoldsNothingBack(): void
