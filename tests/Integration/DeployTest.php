@@ -96,8 +96,8 @@ final class DeployTest extends TestCase
 
         self::assertSame($second, basename((string) readlink($sandbox->layout->currentLink('dev'))));
         self::assertFileExists($sandbox->layout->backupsDir('dev') . '/predeploy-' . $second . '.sql.gz');
-        self::assertSame('dev:deploy', $sandbox->drushCommands()[6]);
-        self::assertCount(7, $sandbox->drushCommands());
+        // The rebuild in a process of its own drops what "deploy" cached of uninstalled modules.
+        self::assertSame(['dev:deploy', 'dev:cache:rebuild'], array_slice($sandbox->drushCommands(), 6));
         $db = EnvFile::read($sandbox->layout->envFile('dev'))['database'];
         self::assertContains('deployed ' . $second, $sandbox->database->content($db)['log']);
         // The credentials of an existing environment are kept as they are.
@@ -234,7 +234,7 @@ final class DeployTest extends TestCase
 
         $db = EnvFile::read($sandbox->layout->envFile('pr-7'))['database'];
         self::assertSame(['sanitized copy of production', 'deployed ' . $preview], $sandbox->database->content($db)['log']);
-        self::assertSame(['pr-7:deploy'], $sandbox->drushCommands());
+        self::assertSame(['pr-7:deploy', 'pr-7:cache:rebuild'], $sandbox->drushCommands());
         self::assertSame('preview', EnvFile::read($sandbox->layout->envFile('pr-7'))['type']);
         self::assertTrue(is_link($sandbox->home . '/example.com/sub/pr-7'));
 
