@@ -213,4 +213,24 @@ final class SetupTest extends TestCase
         self::assertStringContainsString('are not the ones this computer knows', $text);
         self::assertSame([], glob($this->tempDir() . '/secrets/*'));
     }
+
+    public function testANamedKeyCountsForAKnownHostToo(): void
+    {
+        touch($this->tempDir() . '/key-allowed');
+        self::assertSame(0, $this->setUpProject()[0]);
+        [$code, $text] = $this->setUpProject(['--yes' => true, '--host-key' => 'SHA256:other']);
+        self::assertSame(1, $code);
+        self::assertStringContainsString('does not present the key', $text);
+    }
+
+    public function testRefusesARevokedKey(): void
+    {
+        touch($this->tempDir() . '/key-allowed');
+        self::assertSame(0, $this->setUpProject()[0]);
+        $file = $this->tempDir() . '/home/.ssh/known_hosts';
+        file_put_contents($file, '@revoked ' . $this->secret('DEPLOY_SSH_KNOWN_HOSTS'));
+        [$code, $text] = $this->setUpProject();
+        self::assertSame(1, $code);
+        self::assertStringContainsString('marked as revoked', $text);
+    }
 }

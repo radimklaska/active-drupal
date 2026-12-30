@@ -227,14 +227,25 @@ final class SetupCommand extends BaseCommand
             throw new \RuntimeException("No SSH server answers at $host, port $port.");
         }
         ksort($presented);
+        $name = $port === '22' ? $host : "[$host]:$port";
+        $wanted = (string) $input->getOption('host-key');
+        if ($wanted !== '') {
+            $presented = array_filter($presented, static fn (string $key): bool => self::fingerprint($key) === $wanted, ARRAY_FILTER_USE_KEY);
+            if ($presented === []) {
+                throw new \RuntimeException("$name does not present the key named with --host-key.");
+            }
+        }
 
         $file = $directory . '/known_hosts';
         $userFile = rtrim((string) getenv('HOME'), '/') . '/.ssh/known_hosts';
-        $name = $port === '22' ? $host : "[$host]:$port";
         $known = [];
         foreach ([$file, $userFile] as $source) {
             if (is_file($source)) {
-                $known += self::keyLines($shell->run(['ssh-keygen', '-F', $name, '-f', $source])->output);
+                $found = $shell->run(['ssh-keygen', '-F', $name, '-f', $source])->output;
+                $known += self::keyLines($found);
+                if (array_intersect_key($presented, self::keyLines((string) preg_replace('/^@revoked\s+/m', '', implode("\n", preg_grep('/^@revoked\s/', preg_split('/\R/', $found) ?: []) ?: [])))) !== []) {
+                    throw new \RuntimeException("$name presents a key that is marked as revoked in $source.");
+                }
             }
         }
         $trusted = array_intersect_key($presented, $known);
@@ -243,11 +254,8 @@ final class SetupCommand extends BaseCommand
         }
         if ($trusted !== []) {
             $io->writeln('The host presents a key this computer already trusts.');
-        } elseif ((string) $input->getOption('host-key') !== '') {
-            $trusted = array_filter($presented, static fn (string $key): bool => self::fingerprint($key) === $input->getOption('host-key'), ARRAY_FILTER_USE_KEY);
-            if ($trusted === []) {
-                throw new \RuntimeException("$name does not present the key named with --host-key.");
-            }
+        } elseif ($wanted !== '') {
+            $trusted = $presented;
         } else {
             $io->writeln(['The host presents these keys:', ...array_map(static fn (string $key): string => '  ' . strtok($key, ' ') . '  ' . self::fingerprint($key), array_keys($presented))]);
             if (!$input->isInteractive()) {
