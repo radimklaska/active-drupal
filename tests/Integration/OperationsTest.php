@@ -204,25 +204,37 @@ final class OperationsTest extends TestCase
     {
         [$sandbox, [, $second]] = $this->deployedTwice();
         $sandbox->deploy('pr-1', $sandbox->upload('pr-1'));
-        $before = count($sandbox->drushLog());
+        $before = count($sandbox->drLog());
 
         self::assertSame(0, $sandbox->run($sandbox->layout->releaseDir('dev', $second), ['command' => 'cron', '--all' => true]), $sandbox->lastOutput);
 
-        self::assertSame(['dev:cron'], array_slice($sandbox->drushCommands(), $before));
+        self::assertSame(['dev:cron'], array_slice($sandbox->drCommands(), $before));
         self::assertStringContainsString('dev: cron ok', $sandbox->lastOutput);
     }
 
-    public function testDrushCommandPassesArgumentsAndExitCode(): void
+    public function testDrCommandPassesArgumentsAndExitCode(): void
     {
         [$sandbox, [, $second]] = $this->deployedTwice();
         $live = $sandbox->layout->releaseDir('dev', $second);
 
-        self::assertSame(0, $sandbox->run($live, ['command' => 'drush', 'environment' => 'dev', 'arguments' => ['user:login', '--name=admin']]), $sandbox->lastOutput);
-        $log = $sandbox->drushLog();
+        self::assertSame(0, $sandbox->run($live, ['command' => 'dr', 'environment' => 'dev', 'arguments' => ['user:login', '--name=admin']]), $sandbox->lastOutput);
+        $log = $sandbox->drLog();
         self::assertSame(['user:login', ['--name=admin']], [end($log)['command'], end($log)['arguments']]);
 
         file_put_contents($live . '/.fake-fail', 'status');
-        self::assertSame(1, $sandbox->run($live, ['command' => 'drush', 'environment' => 'dev', 'arguments' => ['status']]));
+        self::assertSame(1, $sandbox->run($live, ['command' => 'dr', 'environment' => 'dev', 'arguments' => ['status']]));
+    }
+
+    public function testDrRefusesToEmptyProductionOnly(): void
+    {
+        $sandbox = new HostSandbox($this->tempDir());
+        foreach (['prod' => 1, 'dev' => 0] as $env => $code) {
+            $release = $sandbox->upload($env);
+            self::assertSame(0, $sandbox->deploy($env, $release), $sandbox->lastOutput);
+            $input = ['command' => 'dr', 'environment' => $env, 'arguments' => ['sql:drop']];
+            self::assertSame($code, $sandbox->run($sandbox->layout->releaseDir($env, $release), $input), $sandbox->lastOutput);
+            self::assertSame($code === 0, in_array($env . ':sql:drop', $sandbox->drCommands(), true));
+        }
     }
 
     public function testProjectExcludePatternsKeepTheirLeadingDot(): void

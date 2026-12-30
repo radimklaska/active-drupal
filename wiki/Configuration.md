@@ -87,8 +87,8 @@ Always left out: `.git`, `.github`, `.ddev`, editor directories, `node_modules`,
 |---|---|---|
 | `deploy.keep_releases` | `3` | Releases kept per environment (1 to 20). |
 | `deploy.seed` | `true` | New environments other than production start from the sanitized copy of production when there is one. `false` installs them fresh. |
-| `deploy.install.arguments` | `['--existing-config']` | Arguments of `drush site:install` for an empty database. Use a profile name such as `['standard']` for a profile with an install hook. |
-| `deploy.install.post` | `[]` | Drush commands to run after a fresh install, for example `['drush php:script scripts/content.php']`. |
+| `deploy.install.arguments` | `['--existing-config']` | Arguments of `site:install` for an empty database. Use a profile name such as `['standard']` for a profile with an install hook. |
+| `deploy.install.post` | `[]` | Commands of `dr` to run after a fresh install, for example `['dr php:script scripts/content.php']`. |
 | `deploy.install.account` | `admin` | Name of the first account. It gets a random password. |
 | `deploy.smoke.enabled` | `true` | Request the site after each deploy. |
 | `deploy.smoke.path` | `/` | Path to request. |
@@ -97,7 +97,7 @@ Always left out: `.git`, `.github`, `.ddev`, editor directories, `node_modules`,
 | `deploy.smoke.attempts` | `5` | How often to try before the deploy counts as failed. |
 | `deploy.smoke.verify_tls` | `true` | Check the certificate of the site. |
 
-Entries of `deploy.install.post` must start with `drush`. They run in the new release, with the project root as the working directory.
+Entries of `deploy.install.post` must start with `dr`. They run in the new release, with the project root as the working directory.
 
 ## `releases`
 
@@ -131,8 +131,8 @@ See [[Backups]].
 |---|---|---|
 | `sanitize.enabled` | `true` | Keep a sanitized copy of production on the host. |
 | `sanitize.schedule` | `'47 2 * * *'` | When it is refreshed. |
-| `sanitize.arguments` | `[]` | Extra arguments for `drush sql:sanitize`. |
-| `sanitize.sql` | `[]` | SQL statements to run on the copy, for data Drush does not know about. |
+| `sanitize.arguments` | `[]` | Extra arguments for `dr sql:sanitize`. |
+| `sanitize.sql` | `[]` | SQL statements to run on the copy, for data `dr sql:sanitize` does not know about. |
 
 See [[Sanitized data]].
 

@@ -33,7 +33,7 @@ Each deploy that goes live in production gets a version: a tag such as `v1.4.2` 
 | Minor, 1.**4**.2 | the deploy ran update, post-update or deploy hooks, or changed configuration | the database is involved: usually `rollback-with-database` |
 | Patch, 1.4.**2** | everything else, code only | `rollback` is enough |
 
-- The host compares the database right before and right after `drush deploy`, so the number follows what really happened and not what the files suggest. Configuration counts because Drupal keeps the active configuration in the database, where a rollback of the code leaves it as it is.
+- The host compares the database right before and right after `dr deploy`, so the number follows what really happened and not what the files suggest. Configuration counts because Drupal keeps the active configuration in the database, where a rollback of the code leaves it as it is.
 - The first version is `v1.0.0`. Versions continue from the highest tag of the form `v1.2.3`.
 - Deploying the same commit again makes no new version, and neither does a rollback. The *Deployments* page shows what is live at the moment.
 - When it is not known what a deploy changed, it counts as a change of the database. That is so for the first deploy of an environment and when the project still has an older active-drupal in its `composer.lock`.
@@ -51,12 +51,12 @@ The deploy job prints one line per step:
 ==> Deploying release 20261222-093144-4debe78 to "prod" (https://example.com)
 ==> Saving a database snapshot before the deploy
 ==> Switching the live release
-==> Running database updates and importing configuration (drush deploy)
+==> Running database updates and importing configuration (dr deploy)
 ==> Checking that the site answers
 ==> Release 20261222-093144-4debe78 is live on https://example.com
 ```
 
-Lines that start with `|` are the output of Drush.
+Lines that start with `|` are the output of `dr`.
 
 The logs of a public repository are public. The workflows are written so that no secret is printed, and the Operations workflow offers no way to run an arbitrary command. Keep it that way in your own additions: never print a one-time login link or a database dump in a workflow.
 
@@ -64,7 +64,7 @@ The logs of a public repository are public. The workflows are written so that no
 
 Before the switch, nothing has changed for visitors. The new release is removed and the run fails.
 
-After the switch, for example when `drush deploy` or the check of the site fails, the deploy undoes itself:
+After the switch, for example when `dr deploy` or the check of the site fails, the deploy undoes itself:
 
 ```
 The deploy failed: Smoke test failed. https://example.com/?active-drupal-check=f84e4cf answered

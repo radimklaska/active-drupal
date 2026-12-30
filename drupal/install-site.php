@@ -5,10 +5,8 @@
  * Installs a Drupal site into an empty database, from a profile or from its
  * exported configuration.
  *
- * Drush did this with "site:install" until version 13. Drush 15 leaves it to
- * "dr install" of Drupal core, which cannot install from exported configuration
- * and takes a database named in settings.php for a finished site. This script
- * takes the options of "drush site:install" that matter for that:
+ * "dr install" of Drupal core cannot install from exported configuration and
+ * takes a database named in settings.php for a finished site:
  *
  *   php install-site.php --root=<web root> [profile] [form.field=value ...]
  *     [--existing-config] [--url=] [--db-url=] [--locale=] [--site-name=]
@@ -59,7 +57,7 @@ if (PHP_SAPI !== 'cli') {
     }
     elseif (str_starts_with($argument, '-')) {
       // Not the value: it may be a password.
-      $fail(sprintf('Installing a site without Drush 13 does not support the option %s.', explode('=', $argument, 2)[0]));
+      $fail(sprintf('Installing a site does not support the option %s.', explode('=', $argument, 2)[0]));
     }
     else {
       $values[] = $argument;

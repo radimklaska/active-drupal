@@ -64,14 +64,14 @@ deploy:
   # Content made by hand on the development site is lost every time.
   refresh: true
   install:
-    # How an empty database becomes a site (arguments of "drush site:install").
+    # How an empty database becomes a site (arguments of "site:install").
     # Drupal refuses to install a profile that has an install hook from exported
     # configuration; core's Standard profile is one. Name the profile instead,
     # for example ['standard']: the site is installed from it and the exported
     # configuration is imported straight after.
     arguments: ['--existing-config']
-    # Drush commands to run after a fresh install, for example to create content:
-    # post: ['drush php:script scripts/content.php']
+    # Commands to run after a fresh install, for example to create content:
+    # post: ['dr php:script scripts/content.php']
     post: []
   smoke:
     # After each deploy the site must answer this request, or the deploy is rolled back.
@@ -138,7 +138,7 @@ sanitize:
   enabled: true
   # When the sanitized copy of production is refreshed.
   schedule: '47 2 * * *'
-  # Extra SQL to run on the copy, for data "drush sql:sanitize" does not know.
+  # Extra SQL to run on the copy, for data "dr sql:sanitize" does not know.
   sql: []
 
 cron:

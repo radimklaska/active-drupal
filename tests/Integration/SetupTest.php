@@ -156,6 +156,24 @@ final class SetupTest extends TestCase
         }
     }
 
+    public function testTellsDdevWhereTheHostIsOnce(): void
+    {
+        touch($this->tempDir() . '/key-allowed');
+        mkdir($this->tempDir() . '/project/.ddev');
+        $file = $this->tempDir() . '/project/.ddev/active-drupal.local.env';
+        [$code, $text] = $this->setUpProject();
+        self::assertSame(0, $code, $text);
+        $settings = (string) file_get_contents($file);
+        self::assertStringContainsString("ACTIVE_DRUPAL_SSH_HOST=host.example\nACTIVE_DRUPAL_SSH_USER=me\nACTIVE_DRUPAL_SSH_PORT=2222\n", $settings);
+        self::assertStringContainsString("/home/.ssh/my-site_deploy_ed25519'\n", $settings);
+        self::assertStringEndsWith("ACTIVE_DRUPAL_PROJECT_ROOT='active-drupal/my-site'\n", $settings);
+
+        file_put_contents($file, 'mine');
+        [$code, $text] = $this->setUpProject(['--yes' => true]);
+        self::assertSame(0, $code, $text);
+        self::assertSame('mine', file_get_contents($file));
+    }
+
     public function testAKeyTheHostDoesNotKnowStopsBeforeAnySecretIsStored(): void
     {
         [$code, $text] = $this->setUpProject();

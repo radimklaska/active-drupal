@@ -337,25 +337,25 @@ jobs:
         if: ${{ inputs.install-test }}
         run: |
           set -euo pipefail
-          drush() { "$TOOLKIT/scripts/ddev-drush.sh" "$@"; }
+          dr() { "$TOOLKIT/scripts/ddev-dr.sh" "$@"; }
           # The same steps as on the host: install, take the identity of the exported
           # configuration, apply the release, import once more for Configuration Split.
           mapfile -t arguments < <(jq -r '.install.arguments[]' "$RUNNER_TEMP/plan.json")
-          drush site:install "${arguments[@]}" --yes --account-name=admin
-          drush php:script "$TOOLKIT/drupal/align-site-uuid.php"
-          drush deploy --yes
-          drush config:import --yes
+          dr site:install "${arguments[@]}" --account-name=admin
+          dr php:script "$TOOLKIT/drupal/align-site-uuid.php"
+          dr deploy
+          dr config:import
           while IFS= read -r step; do
             mapfile -t words < <(jq -r '.[]' <<< "$step")
-            echo "After install: drush ${words[*]}"
-            drush "${words[@]}" < /dev/null
+            echo "After install: dr ${words[*]}"
+            dr "${words[@]}" < /dev/null
           done < <(jq -c '.install.post[]' "$RUNNER_TEMP/plan.json")
-          drush status
+          dr status
           # After a clean install nothing may differ from the exported configuration.
-          differences="$(drush config:status --format=json | jq -r 'keys[]')"
+          differences="$(dr config:status --format=json | jq -r 'keys[]')"
           if [ -n "$differences" ]; then
             echo "::error::The active configuration differs from config/sync after an install. Export the configuration again."
-            drush config:status
+            dr config:status
             exit 1
           fi
 
@@ -393,7 +393,7 @@ jobs:
           git checkout --quiet --force --detach HEAD^1
           ddev composer install --no-dev --prefer-dist --no-interaction --no-progress
           ddev import-db --file="$RUNNER_TEMP/development/development.sql.gz"
-          "$TOOLKIT/scripts/ddev-drush.sh" deploy --yes
+          "$TOOLKIT/scripts/ddev-dr.sh" deploy
           VISUAL_URL="$SITE_URL" "$TOOLKIT/scripts/runner-visual.sh" take "$RUNNER_TEMP/development-plan.json" "$RUNNER_TEMP/pictures"
 
       - name: Go back to the change
@@ -413,7 +413,7 @@ jobs:
           ddev import-db --file="$RUNNER_TEMP/development/development.sql.gz"
           rm "$RUNNER_TEMP/development/development.sql.gz"
           # What a deploy of this change does to the site.
-          "$TOOLKIT/scripts/ddev-drush.sh" deploy --yes
+          "$TOOLKIT/scripts/ddev-dr.sh" deploy
 
       # Before the browser tests, which write and delete content.
       - name: Get the pictures of the development site
@@ -465,7 +465,7 @@ jobs:
             ddev logs --tail 50
             exit 1
           fi
-          login="$("$TOOLKIT/scripts/ddev-drush.sh" php:script "$TOOLKIT/drupal/test-login.php" | tail -n 1)"
+          login="$("$TOOLKIT/scripts/ddev-dr.sh" php:script "$TOOLKIT/drupal/test-login.php" | tail -n 1)"
           DRUPAL_ADMIN_USER="$(jq -r .name <<< "$login")"
           DRUPAL_ADMIN_PASSWORD="$(jq -r .password <<< "$login")"
           export DRUPAL_ADMIN_USER DRUPAL_ADMIN_PASSWORD

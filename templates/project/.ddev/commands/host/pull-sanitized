@@ -10,6 +10,7 @@
 #   ACTIVE_DRUPAL_SSH_HOST=shell.example.com
 #   ACTIVE_DRUPAL_SSH_USER=account
 #   ACTIVE_DRUPAL_SSH_PORT=22
+#   ACTIVE_DRUPAL_SSH_KEY=/home/me/.ssh/id_ed25519   (optional: the only key to offer)
 #
 # Your own SSH key must be allowed on the host.
 
@@ -30,10 +31,15 @@ if [[ ! "$root" =~ ^[A-Za-z0-9._/-]+$ ]]; then
   exit 1
 fi
 
+options=(-p "${ACTIVE_DRUPAL_SSH_PORT:-22}")
+if [ -n "${ACTIVE_DRUPAL_SSH_KEY:-}" ]; then
+  options+=(-i "$ACTIVE_DRUPAL_SSH_KEY" -o IdentitiesOnly=yes)
+fi
 dump="$(mktemp "${TMPDIR:-/tmp}/sanitized.XXXXXX.sql.gz")"
 trap 'rm -f "$dump"' EXIT
 echo "Fetching the sanitized copy from $ACTIVE_DRUPAL_SSH_HOST ..."
-ssh -p "${ACTIVE_DRUPAL_SSH_PORT:-22}" "$ACTIVE_DRUPAL_SSH_USER@$ACTIVE_DRUPAL_SSH_HOST" "cat $root/shared/sanitized/latest.sql.gz" > "$dump"
+# shellcheck disable=SC2029 # $root is meant to be filled in here.
+ssh "${options[@]}" "$ACTIVE_DRUPAL_SSH_USER@$ACTIVE_DRUPAL_SSH_HOST" "cat $root/shared/sanitized/latest.sql.gz" > "$dump"
 ddev import-db --file="$dump"
-ddev exec vendor/bin/active-drupal drush:local -- deploy
-echo "Done. Log in with: ddev exec vendor/bin/active-drupal drush:local -- user:login"
+ddev dr deploy
+echo "Done. Log in with: ddev dr user:login"

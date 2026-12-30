@@ -6,7 +6,7 @@
  *
  * Drupal imports configuration only into the site it was exported from, which
  * it tells by the UUID in system.site. A site installed from a profile gets a
- * new UUID. Run with "drush php:script" straight after the install, before the
+ * new UUID. Run with "dr php:script" straight after the install, before the
  * first configuration import. Does nothing when there is no export or when the
  * site was installed from the export itself.
  */

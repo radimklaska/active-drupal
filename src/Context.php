@@ -9,7 +9,7 @@ use ActiveDrupal\Adapter\GenericAdapter;
 use ActiveDrupal\Adapter\HostAdapter;
 use ActiveDrupal\Config\ProjectConfig;
 use ActiveDrupal\Drupal\Database;
-use ActiveDrupal\Drupal\Drush;
+use ActiveDrupal\Drupal\Dr;
 use ActiveDrupal\Host\EnvFile;
 use ActiveDrupal\Host\Layout;
 use ActiveDrupal\Host\DatabasePool;
@@ -83,9 +83,9 @@ class Context
         return new Database($this->shell(), $this->layout()->tmpDir($env));
     }
 
-    public function drush(ProjectConfig $config): Drush
+    public function dr(ProjectConfig $config): Dr
     {
-        return new Drush($this->shell(), $config->hostPhp, $this->layout()->binDir() . '/path');
+        return new Dr($this->shell(), $config->hostPhp, $this->layout()->binDir() . '/path');
     }
 
     public function adapter(ProjectConfig $config): HostAdapter

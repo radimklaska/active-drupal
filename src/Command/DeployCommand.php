@@ -30,7 +30,7 @@ final class DeployCommand extends BaseCommand
                   1. creates the environment when it does not exist yet
                   2. saves a database snapshot (or installs / seeds an empty database)
                   3. switches the "current" link to the new release
-                  4. runs "drush deploy"
+                  4. runs "dr deploy"
                   5. requests the site and checks the answer
                   6. on any failure, switches back and restores the snapshot
 

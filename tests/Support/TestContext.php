@@ -8,7 +8,7 @@ use ActiveDrupal\Config\ProjectConfig;
 use ActiveDrupal\Context;
 use ActiveDrupal\Drupal\Database;
 use ActiveDrupal\Host\DatabasePool;
-use ActiveDrupal\Drupal\Drush;
+use ActiveDrupal\Drupal\Dr;
 use ActiveDrupal\Host\Shell;
 use ActiveDrupal\Service\SmokeTest;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -53,9 +53,9 @@ final class TestContext extends Context
         return new DatabasePool($this->layout(), 1);
     }
 
-    public function drush(ProjectConfig $config): Drush
+    public function dr(ProjectConfig $config): Dr
     {
-        // The fake Drush is a PHP script: run it with the PHP that runs the tests.
-        return new Drush($this->shell(), PHP_BINARY);
+        // The fake "dr" is a PHP script: run it with the PHP that runs the tests.
+        return new Dr($this->shell(), PHP_BINARY, null, dirname(__DIR__) . '/fixtures/fake-install.php');
     }
 }

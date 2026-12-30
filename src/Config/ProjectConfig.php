@@ -391,7 +391,7 @@ final class ProjectConfig
     }
 
     /**
-     * Arguments of "drush site:install" that turn an empty database into the site.
+     * Arguments of "site:install" that turn an empty database into the site.
      *
      * @return list<string>
      */
@@ -403,7 +403,7 @@ final class ProjectConfig
     }
 
     /**
-     * Drush commands to run after a fresh install, each as its list of arguments.
+     * Commands of "dr" to run after a fresh install, each as its list of arguments.
      *
      * @return list<list<string>>
      */
@@ -415,8 +415,8 @@ final class ProjectConfig
                 array_map('strval', str_getcsv(trim($step), ' ', '"', '\\')),
                 static fn (string $word): bool => $word !== '',
             ));
-            if (($words[0] ?? '') !== 'drush' || count($words) < 2) {
-                throw new ConfigException(sprintf('"deploy.install.post" entries must be Drush commands starting with "drush", got: %s', $step));
+            if (($words[0] ?? '') !== 'dr' || count($words) < 2) {
+                throw new ConfigException(sprintf('"deploy.install.post" entries must be commands starting with "dr", such as "dr php:script scripts/content.php", got: %s', $step));
             }
             $steps[] = array_slice($words, 1);
         }

@@ -25,6 +25,8 @@ use Symfony\Component\Process\Process;
 #[AsCommand(name: 'setup', description: 'Connect the hosting account and the GitHub repository: domain, deploy key, repository secrets')]
 final class SetupCommand extends BaseCommand
 {
+    private const LOCAL_SETTINGS = '.ddev/active-drupal.local.env';
+
     /** @var (\Closure(string, string): Active24Api)|null makes the API client; tests replace it */
     public static ?\Closure $apiFactory = null;
 
@@ -121,6 +123,9 @@ final class SetupCommand extends BaseCommand
             $shell->mustRun(['gh', 'secret', 'set', $name], $projectDir, [], $value, 60.0);
             $io->writeln((in_array($name, $stored, true) ? '  updated  ' : '  stored   ') . $name);
         }
+
+        $io->section('DDEV');
+        $this->localAccess($projectDir, $user, $host, $port, $keyFile, $config->hostRoot . '/' . $config->project, $io);
 
         $io->section('Address');
         $development = $config->developmentEnvironment();
@@ -357,6 +362,29 @@ final class SetupCommand extends BaseCommand
         $io->writeln("User and password of the development and preview sites: $file");
 
         return trim((string) file_get_contents($file));
+    }
+
+    /**
+     * Tells the DDEV commands of the project where the host is. What somebody wrote there stays.
+     */
+    private function localAccess(string $projectDir, string $user, string $host, string $port, string $keyFile, string $root, SymfonyStyle $io): void
+    {
+        $file = $projectDir . '/' . self::LOCAL_SETTINGS;
+        if (!is_dir(dirname($file))) {
+            $io->writeln('The project has no DDEV.');
+
+            return;
+        }
+        if (is_file($file)) {
+            $io->writeln('Kept ' . self::LOCAL_SETTINGS);
+
+            return;
+        }
+        file_put_contents($file, "# SSH access for \"ddev dr @dev\" and \"ddev pull-sanitized\". Not committed.\n"
+            . "ACTIVE_DRUPAL_SSH_HOST=$host\nACTIVE_DRUPAL_SSH_USER=$user\nACTIVE_DRUPAL_SSH_PORT=$port\n"
+            . 'ACTIVE_DRUPAL_SSH_KEY=' . escapeshellarg($keyFile) . "\n"
+            . 'ACTIVE_DRUPAL_PROJECT_ROOT=' . escapeshellarg($root) . "\n");
+        $io->writeln('Wrote ' . self::LOCAL_SETTINGS . '. "ddev dr @dev status" uses it.');
     }
 
     private function addressProblem(Shell $shell, string $host): ?string
