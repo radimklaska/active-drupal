@@ -44,7 +44,7 @@ vendor/bin/active-drupal init --project=my-site --domain=example.com
 composer install
 ```
 
-Then review `active-drupal.yml`, prepare the hosting, add the repository secrets and push. [Getting started](https://github.com/radimklaska/active-drupal/wiki/Getting-started) walks through each step.
+Then review `active-drupal.yml`, prepare the hosting, run `vendor/bin/active-drupal setup` to connect it with the GitHub repository, and push. [Getting started](https://github.com/radimklaska/active-drupal/wiki/Getting-started) walks through each step.
 
 ### Branches
 

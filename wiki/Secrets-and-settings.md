@@ -28,7 +28,7 @@ Files on the host that hold secrets are readable by the account only, and lie ou
 | `DEPLOY_SSH_KNOWN_HOSTS` | yes | Host keys of the server. The workflows refuse to connect to a server that presents another key. |
 | `DEPLOY_SSH_PORT` | no | SSH port, when it is not 22. |
 | `ACTIVE24_API_KEY`, `ACTIVE24_API_SECRET` | with `database.provision: active24` | Creating databases. |
-| `ACTIVE24_HOSTING_ID` | no | Which hosting to use, when the account has more than one. |
+| `ACTIVE24_HOSTING_ID` | no | Which hosting to use. Without it, the one the domain is assigned to. |
 | `PREVIEW_AUTH` | no | `user:password` for non-production sites. |
 | `SLACK_WEBHOOK`, `DISCORD_WEBHOOK` | no | Address of the webhook for the normal channel. See "Notifications" in [[Operations]]. |
 | `SLACK_WEBHOOK_PRIORITY`, `DISCORD_WEBHOOK_PRIORITY` | no | The same for the priority channel. |

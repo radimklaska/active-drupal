@@ -85,6 +85,8 @@ You do not create directories, databases or scheduled jobs by hand. The first de
 
 ## 4. Add the repository secrets
 
+`vendor/bin/active-drupal setup` stores all of them except the webhooks: see "The short way" in [[Active24 setup]]. To do it by hand:
+
 In the repository: Settings, Secrets and variables, Actions. Or with the GitHub CLI: `gh secret set NAME`.
 
 | Secret | Value |

@@ -25,6 +25,7 @@ final class Application extends ConsoleApplication
         parent::__construct('active-drupal', self::VERSION);
         $this->addCommands([
             new Command\InitCommand(),
+            new Command\SetupCommand(),
             new Command\ReleasePlanCommand(),
             new Command\UpdatePackagesCommand(),
             new Command\HostSetupCommand(),
