@@ -7,6 +7,24 @@ This page prepares an [Active24](https://www.active24.cz/?ref=NT4vHVwwRw) hostin
 
 Nothing else is needed. The smallest plan runs a small site with a development environment and a few previews; see "Disk space" at the end.
 
+## The short way
+
+With the hosting and its premium console ordered, and `init` done, this command does steps 4 and 5 and stores the repository secrets:
+
+```bash
+vendor/bin/active-drupal setup
+```
+
+Run it on your computer, in the root of the project. It needs OpenSSH and the [gh](https://cli.github.com/) tool, signed in as an administrator of the repository. It asks for the API key (step 5) and for the SSH access that the panel shows, and then:
+
+- finds the hosting that serves the domain, or assigns the domain to the only hosting without one,
+- makes a deploy key in `~/.ssh` and lets it in; SSH asks you for the password from the panel,
+- shows the keys of the host and stores them once you agree,
+- stores the repository secrets,
+- checks that the address of the development site answers.
+
+Run it again whenever something was missing: what is done already is left alone. The API of Active24 has no calls for the rest, so the console, the certificate and the PHP version (steps 2 and 3) stay in the panel. The steps below are also there for doing it all by hand.
+
 ## 1. Point the domain at the hosting
 
 Other environments are served from subdomains of the domain, and they need a certificate. The simplest setup is to let Active24 serve the DNS zone of the domain:
