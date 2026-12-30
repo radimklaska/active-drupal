@@ -316,7 +316,9 @@ final class SetupCommand extends BaseCommand
             return;
         }
         $io->writeln('The host does not know the deploy key yet. Enter the SSH password from the panel to add it:');
-        $process = new Process(['ssh-copy-id', '-i', $keyFile . '.pub', ...$target], null, null, null, 300.0);
+        // Without keys: SSH would offer every key of the person first, and hosts hang up after a few
+        // of them ("Too many authentication failures"), before they ask for the password.
+        $process = new Process(['ssh-copy-id', '-i', $keyFile . '.pub', '-o', 'PubkeyAuthentication=no', ...$target], null, null, null, 300.0);
         $process->setTty(true);
         $process->run();
     }
