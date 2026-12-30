@@ -17,6 +17,9 @@ use Symfony\Component\Console\Output\BufferedOutput;
  */
 final class SetupTest extends TestCase
 {
+    /** Fingerprint of the key the pretended host presents. */
+    private const FINGERPRINT = 'SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA';
+
     use TempDirTrait {
         tearDown as private removeTempDir;
     }
@@ -106,7 +109,7 @@ final class SetupTest extends TestCase
      *
      * @return array{int, string}
      */
-    private function setUpProject(array $options = ['--yes' => true]): array
+    private function setUpProject(array $options = ['--yes' => true, '--host-key' => self::FINGERPRINT]): array
     {
         $application = new Application();
         $application->setAutoExit(false);
@@ -139,7 +142,8 @@ final class SetupTest extends TestCase
         self::assertMatchesRegularExpression('/^preview:[0-9a-f]{24}$/', $auth);
         self::assertSame(0600, fileperms($this->tempDir() . '/home/.config/active-drupal/my-site/preview-auth.txt') & 0777);
 
-        [$code, $text] = $this->setUpProject();
+        // The key of the host is trusted by now.
+        [$code, $text] = $this->setUpProject(['--yes' => true]);
         self::assertSame(0, $code, $text);
         self::assertSame(['22 example.com'], $this->changes, 'The domain is assigned once.');
         self::assertSame([$key, $auth], [$this->secret('DEPLOY_SSH_KEY'), $this->secret('PREVIEW_AUTH')]);
@@ -184,5 +188,29 @@ final class SetupTest extends TestCase
         [$code, $text] = $this->setUpProject();
         self::assertSame(0, $code, $text);
         self::assertStringContainsString('error 526', $text);
+    }
+
+    public function testAgreeingToEverythingDoesNotTrustAHost(): void
+    {
+        touch($this->tempDir() . '/key-allowed');
+        [$code, $text] = $this->setUpProject(['--yes' => true]);
+        self::assertSame(1, $code);
+        self::assertStringContainsString(self::FINGERPRINT, $text);
+
+        [$code, $text] = $this->setUpProject(['--yes' => true, '--host-key' => 'SHA256:other']);
+        self::assertSame(1, $code);
+        self::assertStringContainsString('does not present the key', $text);
+        self::assertSame([], glob($this->tempDir() . '/secrets/*'));
+    }
+
+    public function testStopsWhenTheHostKeyChanged(): void
+    {
+        touch($this->tempDir() . '/key-allowed');
+        mkdir($this->tempDir() . '/home/.ssh', 0700);
+        file_put_contents($this->tempDir() . '/home/.ssh/known_hosts', '[host.example]:2222 ssh-ed25519 ' . base64_encode("\0\0\0\x0bssh-ed25519\0\0\0 " . str_repeat('x', 32)) . "\n");
+        [$code, $text] = $this->setUpProject();
+        self::assertSame(1, $code);
+        self::assertStringContainsString('are not the ones this computer knows', $text);
+        self::assertSame([], glob($this->tempDir() . '/secrets/*'));
     }
 }

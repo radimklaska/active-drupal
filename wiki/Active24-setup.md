@@ -19,7 +19,7 @@ Run it on your computer, in the root of the project. It needs OpenSSH and the [g
 
 - finds the hosting that serves the domain, or assigns the domain to the only hosting without one,
 - makes a deploy key in `~/.ssh` and lets it in; SSH asks you for the password from the panel,
-- shows the keys of the host and stores them once you agree,
+- shows the keys of the host and stores them once you agree; it stops when they are not the ones your computer knows,
 - stores the repository secrets,
 - checks that the address of the development site answers.
 

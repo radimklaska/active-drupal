@@ -32,7 +32,8 @@ final class SetupCommand extends BaseCommand
     {
         $this
             ->addOption('ssh', null, InputOption::VALUE_REQUIRED, 'SSH access of the hosting, as the panel shows it: user@host:port')
-            ->addOption('yes', 'y', InputOption::VALUE_NONE, 'Do not ask before changes')
+            ->addOption('host-key', null, InputOption::VALUE_REQUIRED, 'Fingerprint of the SSH host key (SHA256:...), instead of being asked to trust it')
+            ->addOption('yes', 'y', InputOption::VALUE_NONE, 'Do not ask before changes; host keys are asked for anyway')
             ->setHelp(<<<'HELP'
                 Run it on your computer, in the root of the project, after "init". It needs the gh tool, signed in
                 as an administrator of the repository, and OpenSSH.
@@ -83,7 +84,7 @@ final class SetupCommand extends BaseCommand
             $shell->mustRun(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', $config->project . ' deploy key', '-f', $keyFile]);
             $io->writeln("Made a deploy key: $keyFile");
         }
-        $knownHosts = $this->hostKeys($shell, $host, $port, $io, $input);
+        $knownHosts = $this->hostKeys($shell, $host, $port, $home . '/.config/active-drupal/' . $config->project, $io, $input);
         $knownHostsFile = (string) tempnam(sys_get_temp_dir(), 'active-drupal-');
         try {
             file_put_contents($knownHostsFile, $knownHosts);
@@ -214,23 +215,76 @@ final class SetupCommand extends BaseCommand
     }
 
     /**
-     * The keys the host presents, after the person agreed to trust them.
+     * The keys of the host that are trusted: known from before, named with --host-key, or agreed to.
+     *
+     * --yes does not cover this. Whoever answers instead of the host would get the SSH password.
      */
-    private function hostKeys(Shell $shell, string $host, string $port, SymfonyStyle $io, InputInterface $input): string
+    private function hostKeys(Shell $shell, string $host, string $port, string $directory, SymfonyStyle $io, InputInterface $input): string
     {
         $scan = $shell->run(['ssh-keyscan', '-T', '20', '-p', $port, $host], null, [], null, 60.0);
-        $lines = array_filter(preg_split('/\R/', $scan->output) ?: [], static fn (string $line): bool => $line !== '' && $line[0] !== '#');
-        if ($lines === []) {
+        $presented = self::keyLines($scan->output);
+        if ($presented === []) {
             throw new \RuntimeException("No SSH server answers at $host, port $port.");
         }
-        sort($lines);
-        $keys = implode("\n", $lines) . "\n";
-        $io->writeln(['The host presents these keys:', trim($shell->mustRun(['ssh-keygen', '-l', '-f', '-'], null, [], $keys)->output)]);
-        if (!$this->agreed($io, $input, 'Trust them? Compare them with the ones your provider names, if it does.')) {
-            throw new \RuntimeException('Without trusted host keys nothing can be deployed.');
+        ksort($presented);
+
+        $file = $directory . '/known_hosts';
+        $userFile = rtrim((string) getenv('HOME'), '/') . '/.ssh/known_hosts';
+        $name = $port === '22' ? $host : "[$host]:$port";
+        $known = [];
+        foreach ([$file, $userFile] as $source) {
+            if (is_file($source)) {
+                $known += self::keyLines($shell->run(['ssh-keygen', '-F', $name, '-f', $source])->output);
+            }
         }
+        $trusted = array_intersect_key($presented, $known);
+        if ($known !== [] && $trusted === []) {
+            throw new \RuntimeException("The keys of $name are not the ones this computer knows. Somebody may be answering in place of the host. If the provider changed the keys, remove the old ones from $file and $userFile, then run \"setup\" again.");
+        }
+        if ($trusted !== []) {
+            $io->writeln('The host presents a key this computer already trusts.');
+        } elseif ((string) $input->getOption('host-key') !== '') {
+            $trusted = array_filter($presented, static fn (string $key): bool => self::fingerprint($key) === $input->getOption('host-key'), ARRAY_FILTER_USE_KEY);
+            if ($trusted === []) {
+                throw new \RuntimeException("$name does not present the key named with --host-key.");
+            }
+        } else {
+            $io->writeln(['The host presents these keys:', ...array_map(static fn (string $key): string => '  ' . strtok($key, ' ') . '  ' . self::fingerprint($key), array_keys($presented))]);
+            if (!$input->isInteractive()) {
+                throw new \RuntimeException('Compare a fingerprint with the one your provider names, then repeat the command with --host-key=SHA256:...');
+            }
+            if (!$io->confirm('Trust them? Compare them with the ones your provider names.', false)) {
+                throw new \RuntimeException('Without trusted host keys nothing can be deployed.');
+            }
+            $trusted = $presented;
+        }
+        $keys = implode("\n", $trusted) . "\n";
+        if (!is_dir($directory)) {
+            mkdir($directory, 0700, true);
+        }
+        file_put_contents($file, $keys);
 
         return $keys;
+    }
+
+    /**
+     * @return array<string, string> lines of a known_hosts file, by type and key
+     */
+    private static function keyLines(string $text): array
+    {
+        $lines = [];
+        foreach (preg_split('/\R/', $text) ?: [] as $line) {
+            if (preg_match('#^[^\#@\s]\S*\s+(\S+)\s+([A-Za-z0-9+/=]+)#', $line, $matches) === 1) {
+                $lines["$matches[1] $matches[2]"] = $line;
+            }
+        }
+
+        return $lines;
+    }
+
+    private static function fingerprint(string $key): string
+    {
+        return 'SHA256:' . rtrim(base64_encode(hash('sha256', (string) base64_decode(explode(' ', $key)[1]), true)), '=');
     }
 
     /**
