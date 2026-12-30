@@ -7,6 +7,7 @@ namespace ActiveDrupal\Service;
 use ActiveDrupal\Config\Environment;
 use ActiveDrupal\Config\ProjectConfig;
 use ActiveDrupal\Context;
+use ActiveDrupal\Drupal\Drush;
 use ActiveDrupal\Host\Layout;
 use ActiveDrupal\Host\Lock;
 use ActiveDrupal\Host\ReleaseId;
@@ -111,7 +112,7 @@ final class Deployer
                     $this->install($config, $environment, $releaseDir, $envFile);
                 } elseif ($mode === 'seed') {
                     $context->step('Applying this release to the copied data (drush deploy)');
-                    $drush->mustRun($releaseDir, $envFile, $environment->url(), ['deploy', '--yes']);
+                    $this->applyRelease($drush, $environment, $releaseDir, $envFile);
                 }
                 $context->step('Switching the live release');
                 $releases->activate($env, $release);
@@ -119,7 +120,7 @@ final class Deployer
                 $context->info($context->adapter($config)->linkRoute($environment, $layout->currentLink($env) . '/web'));
                 if ($mode === 'update') {
                     $context->step('Running database updates and importing configuration (drush deploy)');
-                    $drush->mustRun($releaseDir, $envFile, $environment->url(), ['deploy', '--yes']);
+                    $this->applyRelease($drush, $environment, $releaseDir, $envFile);
                     $after = $this->fingerprint($database, $db);
                     if ($before !== null && $after !== null) {
                         $changes = [
@@ -318,6 +319,19 @@ final class Deployer
             $context->step('After install: drush ' . implode(' ', $step));
             $drush->mustRun($releaseDir, $envFile, $environment->url(), $step);
         }
+        $drush->mustRun($releaseDir, $envFile, $environment->url(), ['cache:rebuild']);
+    }
+
+    /**
+     * Brings an existing database to the code and configuration of a release.
+     *
+     * Drush 15 runs all steps of "deploy" in one process. When the import uninstalls a module, that
+     * process still finds its classes and caches them again after its own cache rebuild, and every
+     * page of the site then fails. A rebuild in a process of its own starts without them.
+     */
+    private function applyRelease(Drush $drush, Environment $environment, string $releaseDir, string $envFile): void
+    {
+        $drush->mustRun($releaseDir, $envFile, $environment->url(), ['deploy', '--yes']);
         $drush->mustRun($releaseDir, $envFile, $environment->url(), ['cache:rebuild']);
     }
 
