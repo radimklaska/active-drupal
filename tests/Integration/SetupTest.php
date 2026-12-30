@@ -8,6 +8,7 @@ use ActiveDrupal\Application;
 use ActiveDrupal\Command\SetupCommand;
 use ActiveDrupal\Service\Active24Api;
 use ActiveDrupal\Tests\TempDirTrait;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -113,7 +114,7 @@ final class SetupTest extends TestCase
     {
         $application = new Application();
         $application->setAutoExit(false);
-        $input = new ArrayInput(['command' => 'setup', '--ssh' => 'me@host.example:2222'] + $options);
+        $input = new ArrayInput(['command' => 'setup', '--ssh' => 'me@host.example:2222', ...$options]);
         $input->setInteractive(false);
         $output = new BufferedOutput();
         $code = $application->run($input, $output);
@@ -232,5 +233,28 @@ final class SetupTest extends TestCase
         [$code, $text] = $this->setUpProject();
         self::assertSame(1, $code);
         self::assertStringContainsString('marked as revoked', $text);
+    }
+
+    #[TestWith(['ssh me@host.example -p2222', '2222'])]
+    #[TestWith([' ssh me@host.example -p 2222 ', '2222'])]
+    #[TestWith(['ssh -p 2222 me@host.example', '2222'])]
+    #[TestWith(['me@host.example:2222', '2222'])]
+    #[TestWith(['me@host.example', '22'])]
+    public function testTakesTheSshAccessTheWayThePanelShowsIt(string $access, string $port): void
+    {
+        touch($this->tempDir() . '/key-allowed');
+        [$code, $text] = $this->setUpProject(['--yes' => true, '--host-key' => self::FINGERPRINT, '--ssh' => $access]);
+        self::assertSame(0, $code, $text);
+        self::assertSame(['me', 'host.example', $port], [$this->secret('DEPLOY_SSH_USER'), $this->secret('DEPLOY_SSH_HOST'), $this->secret('DEPLOY_SSH_PORT')]);
+    }
+
+    #[TestWith(['ssh me@host.example -p 2222 -o ProxyCommand=x'])]
+    #[TestWith(['me@-oProxyCommand=x'])]
+    #[TestWith(['host.example'])]
+    public function testRefusesAnythingElseAsSshAccess(string $access): void
+    {
+        [$code, $text] = $this->setUpProject(['--yes' => true, '--ssh' => $access]);
+        self::assertSame(1, $code);
+        self::assertStringContainsString('has to look like', $text);
     }
 }

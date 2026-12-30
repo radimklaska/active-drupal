@@ -15,7 +15,7 @@ With the hosting and its premium console ordered, and `init` done, this command 
 vendor/bin/active-drupal setup
 ```
 
-Run it on your computer, in the root of the project. It needs OpenSSH and the [gh](https://cli.github.com/) tool, signed in as an administrator of the repository. It asks for the API key (step 5) and for the SSH access that the panel shows, and then:
+Run it on your computer, in the root of the project. It needs OpenSSH and the [gh](https://cli.github.com/) tool, signed in as an administrator of the repository. It asks for the API key (step 5) and for the SSH access, which you can paste the way the panel shows it (`ssh user@host -p12345`), and then:
 
 - finds the hosting that serves the domain, or assigns the domain to the only hosting without one,
 - makes a deploy key in `~/.ssh` and lets it in; SSH asks you for the password from the panel,

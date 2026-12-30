@@ -31,7 +31,7 @@ final class SetupCommand extends BaseCommand
     protected function configure(): void
     {
         $this
-            ->addOption('ssh', null, InputOption::VALUE_REQUIRED, 'SSH access of the hosting, as the panel shows it: user@host:port')
+            ->addOption('ssh', null, InputOption::VALUE_REQUIRED, 'SSH access of the hosting, as the panel shows it: "ssh user@host -p PORT", or user@host:port')
             ->addOption('host-key', null, InputOption::VALUE_REQUIRED, 'Fingerprint of the SSH host key (SHA256:...), instead of being asked to trust it')
             ->addOption('yes', 'y', InputOption::VALUE_NONE, 'Do not ask before changes; host keys are asked for anyway')
             ->setHelp(<<<'HELP'
@@ -197,7 +197,7 @@ final class SetupCommand extends BaseCommand
         $value = (string) $input->getOption('ssh');
         if ($value === '') {
             if (!$input->isInteractive()) {
-                throw new \RuntimeException('Name the SSH access of the hosting with --ssh=user@host:port.');
+                throw new \RuntimeException('Name the SSH access of the hosting with --ssh="ssh user@host -p PORT".');
             }
             if ($config->adapter === 'active24') {
                 $io->writeln([
@@ -205,13 +205,15 @@ final class SetupCommand extends BaseCommand
                     'costs extra: the basic one stops after an hour and its port changes. Then copy the SSH details from there.',
                 ]);
             }
-            $value = trim((string) $io->ask('SSH access (user@host:port)'));
+            $value = trim((string) $io->ask('SSH access, e.g. "ssh user@host -p PORT"'));
         }
-        if (preg_match('/^([A-Za-z0-9_][A-Za-z0-9_.-]*)@([A-Za-z0-9][A-Za-z0-9.-]*)(?::(\d{1,5}))?$/D', $value, $matches) !== 1) {
-            throw new \RuntimeException('The SSH access has to look like user@host:port.');
+        // The panel of Active24 shows a command to copy: ssh user@host -p12345
+        $pattern = '/^(?:ssh\s+)?(?:-p\s*(?<before>\d{1,5})\s+)?(?<user>[A-Za-z0-9_][A-Za-z0-9_.-]*)@(?<host>[A-Za-z0-9][A-Za-z0-9.-]*)(?::(?<colon>\d{1,5})|\s+-p\s*(?<after>\d{1,5}))?$/D';
+        if (preg_match($pattern, trim($value), $matches, PREG_UNMATCHED_AS_NULL) !== 1) {
+            throw new \RuntimeException('The SSH access has to look like "ssh user@host -p PORT" or user@host:port.');
         }
 
-        return [$matches[1], $matches[2], $matches[3] ?? '22'];
+        return [(string) $matches['user'], (string) $matches['host'], $matches['before'] ?? $matches['colon'] ?? $matches['after'] ?? '22'];
     }
 
     /**
