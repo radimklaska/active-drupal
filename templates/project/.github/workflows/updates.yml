@@ -62,4 +62,5 @@ jobs:
       DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
       ACTIVE24_API_KEY: ${{ secrets.ACTIVE24_API_KEY }}
       ACTIVE24_API_SECRET: ${{ secrets.ACTIVE24_API_SECRET }}
+      ACTIVE24_HOSTING_ID: ${{ secrets.ACTIVE24_HOSTING_ID }}
       PREVIEW_AUTH: ${{ secrets.PREVIEW_AUTH }}

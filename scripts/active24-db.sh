@@ -23,7 +23,8 @@
 # Environment:
 #   ACTIVE24_API_KEY, ACTIVE24_API_SECRET   API access of the account (not needed for "credentials")
 #   ACTIVE24_DOMAIN                          domain the hosting serves (required for "create")
-#   ACTIVE24_HOSTING_ID                      which hosting; found automatically when the account has one
+#   ACTIVE24_HOSTING_ID                      which hosting; without it the one that serves ACTIVE24_DOMAIN,
+#                                            or the only one of the account
 #   ACTIVE24_DB_TYPE                         default mariadb114
 #   ACTIVE24_API_BASE                        default https://rest.active24.cz
 #
@@ -94,14 +95,32 @@ items() {
 
 # Sets HOSTING_ID.
 resolve_hosting() {
-  local list count
+  local list count id
+  local -a ids matches=()
   if [ -z "$HOSTING_ID" ]; then
     api GET /v1/user/self/hosting
     [ "$API_STATUS" = 200 ] || api_fail "Listing the hostings of the account"
     list="$(items)" || exit 1
     count="$(printf '%s' "$list" | jq 'length')"
-    [ "$count" = 1 ] || die "The account has $count hostings: set ACTIVE24_HOSTING_ID to the one to use."
-    HOSTING_ID="$(printf '%s' "$list" | jq -r '.[0].id')"
+    if [ "$count" = 1 ]; then
+      HOSTING_ID="$(printf '%s' "$list" | jq -r '.[0].id')"
+    else
+      # Several hostings: the right one is the one that serves the domain.
+      [ -n "${ACTIVE24_DOMAIN:-}" ] || die "The account has $count hostings: set ACTIVE24_HOSTING_ID to the one to use."
+      mapfile -t ids < <(printf '%s' "$list" | jq -r '.[].id')
+      for id in "${ids[@]}"; do
+        assert_match "$id" '^[0-9]+$' "hosting id"
+        api GET "/v1/user/self/hosting/$id/vhost"
+        [ "$API_STATUS" = 200 ] || api_fail "Listing the domains of hosting $id"
+        list="$(items)" || exit 1
+        if printf '%s' "$list" | jq -e --arg domain "$ACTIVE24_DOMAIN" 'any(.[]; .domain == $domain)' >/dev/null; then
+          matches+=("$id")
+        fi
+      done
+      [ "${#matches[@]}" = 1 ] \
+        || die "The account has $count hostings and ${#matches[@]} of them serve $ACTIVE24_DOMAIN. Assign the domain to one, or set ACTIVE24_HOSTING_ID to the one to use."
+      HOSTING_ID="${matches[0]}"
+    fi
   fi
   assert_match "$HOSTING_ID" '^[0-9]+$' "hosting id"
 }

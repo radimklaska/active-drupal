@@ -79,7 +79,7 @@ The deploy creates databases through the provider's API. In the panel: account s
 
 The key belongs to the whole account, not to one hosting. Store it in the repository secrets only: `ACTIVE24_API_KEY` and `ACTIVE24_API_SECRET`. The toolkit uses it on the GitHub runner and never sends it to the hosting.
 
-If the account has more than one hosting, also set `ACTIVE24_HOSTING_ID`. The id is the number in the address of the hosting's page in the panel.
+If the account has more than one hosting, the deploy uses the one the domain is assigned to. To name it yourself, set `ACTIVE24_HOSTING_ID`: the number in the address of the hosting's page in the panel.
 
 ## 6. Fill in `active-drupal.yml`
 
