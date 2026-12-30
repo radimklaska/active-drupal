@@ -53,7 +53,7 @@ final class HostSandbox
     /**
      * Uploads a pretend release, as the workflow would with rsync.
      *
-     * @param list<string> $failingCommands Drush commands that fail in this release
+     * @param list<string> $failingCommands commands that fail in this release
      */
     public function upload(string $env, array $failingCommands = [], ?array $config = null): string
     {
@@ -69,7 +69,9 @@ final class HostSandbox
             'database' => ['host' => 'db.example.com'],
         ], 6));
         file_put_contents($directory . '/vendor/autoload.php', "<?php\n");
-        copy(dirname(__DIR__) . '/fixtures/fake-drush.php', $directory . '/vendor/bin/drush');
+        mkdir($directory . '/vendor/drush/drush', 0755, true);
+        file_put_contents($directory . '/vendor/autoload_runtime.php', "<?php\n");
+        copy(dirname(__DIR__) . '/fixtures/fake-dr.php', $directory . '/vendor/bin/dr');
         file_put_contents($directory . '/web/index.php', "<?php // active-drupal release handover\n");
         file_put_contents($directory . '/web/core/lib/Drupal.php', "<?php\n");
         file_put_contents($directory . '/web/sites/default/settings.php', "<?php include 'vendor/radimklaska/active-drupal/drupal/settings.php';\n");
@@ -153,9 +155,9 @@ final class HostSandbox
     /**
      * @return list<array<string, mixed>>
      */
-    public function drushLog(): array
+    public function drLog(): array
     {
-        $file = $this->storage . '/drush.log';
+        $file = $this->storage . '/dr.log';
 
         return is_file($file) ? array_map(static fn (string $line): array => json_decode($line, true), file($file, FILE_IGNORE_NEW_LINES) ?: []) : [];
     }
@@ -163,8 +165,8 @@ final class HostSandbox
     /**
      * @return list<string>
      */
-    public function drushCommands(): array
+    public function drCommands(): array
     {
-        return array_map(static fn (array $entry): string => $entry['env'] . ':' . $entry['command'], $this->drushLog());
+        return array_map(static fn (array $entry): string => $entry['env'] . ':' . $entry['command'], $this->drLog());
     }
 }

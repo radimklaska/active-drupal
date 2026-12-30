@@ -2,15 +2,15 @@ This page takes a Composer-based Drupal project to its first deploy. Most of the
 
 ## What you need
 
-- A Drupal 11 project managed with Composer, with Drush, in a GitHub repository. `web/` is the web root.
-- Its configuration exported to the repository (`drush config:export`).
+- A project with Drupal 11.5 or newer and Drush 15, managed with Composer, in a GitHub repository. `web/` is the web root.
+- Its configuration exported to the repository (`dr config:export`).
 - A hosting account with SSH access, `rsync`, PHP 8.3 or newer on the command line, and MariaDB or MySQL. These pages assume Active24; see [[Other hosts]] for anything else.
 - A domain whose subdomains you control: other environments are served from `dev.example.com`, `pr-12.example.com` and so on.
 
 ## 1. Add the toolkit to the project
 
 ```bash
-composer require drush/drush radimklaska/active-drupal:dev-main
+composer require drush/drush:^15.0 radimklaska/active-drupal:dev-main
 composer config --json extra.drupal-scaffold.allowed-packages '["radimklaska/active-drupal"]'
 vendor/bin/active-drupal init --project=my-site --domain=example.com
 composer install
@@ -28,6 +28,7 @@ With DDEV, put `ddev` in front of `composer` and run the `init` command with `dd
 | `.github/workflows/operations.yml` | Backups, restores, rollbacks and other tasks, started by hand. |
 | `.github/workflows/watchdog.yml` | A daily health check. |
 | `.github/workflows/notifications.yml` | Messages to Slack and Discord. |
+| `.ddev/commands/host/dr` | Runs `dr` here or, with `@dev`, `@prod` or `@pr-12` in front, on that environment. See [[Local development]]. |
 | `.ddev/commands/host/pull-sanitized` | Loads the sanitized copy of production into DDEV. |
 | `.gitignore` | Created, or completed with the lines a Drupal project needs. |
 
@@ -121,7 +122,7 @@ Then run `vendor/bin/active-drupal init` again, with the [gh](https://cli.github
 The site administrator gets a random password that nobody knows. Log in with a one-time link, made over SSH:
 
 ```bash
-ssh -p PORT USER@HOST 'active-drupal/my-site/bin/active-drupal drush prod -- user:login'
+ssh -p PORT USER@HOST 'active-drupal/my-site/bin/active-drupal dr prod -- user:login'
 ```
 
 ## 6. From now on

@@ -276,7 +276,7 @@ final class BackupManager
 
             $current = $context->releases()->current($env);
             if ($current !== null) {
-                $context->drush($config)->mustRun($layout->releaseDir($env, $current), $layout->envFile($env), $environment->url(), ['cache:rebuild']);
+                $context->dr($config)->mustRun($layout->releaseDir($env, $current), $layout->envFile($env), $environment->url(), ['cache:rebuild']);
             }
             if ($closedHere) {
                 $maintenance->disable($env);

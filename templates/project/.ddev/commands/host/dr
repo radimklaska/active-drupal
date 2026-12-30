@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+
+## Description: Run dr, the command line tool of Drupal: here, or on an environment with @dev, @prod, @pr-12
+## Usage: dr [@environment] [command]
+## Example: "ddev dr status", "ddev dr @dev status", "ddev dr @pr-12 user:login"
+## ExecRaw: true
+
+# Reads where the host is from .ddev/active-drupal.local.env, a file that is not
+# committed. "active-drupal setup" writes it:
+#
+#   ACTIVE_DRUPAL_SSH_HOST=shell.example.com
+#   ACTIVE_DRUPAL_SSH_USER=account
+#   ACTIVE_DRUPAL_SSH_PORT=22
+#   ACTIVE_DRUPAL_SSH_KEY=/home/me/.ssh/id_ed25519
+#
+# The key is optional. With it, SSH offers the host only this one.
+
+set -euo pipefail
+
+if [[ "${1:-}" != @* ]] || [ "$1" = "@local" ]; then
+  if [ "${1:-}" = "@local" ]; then shift; fi
+  if [ "${1:-}" = "site:install" ]; then
+    # "dr" has no such command. The toolkit installs from exported configuration.
+    exec ddev exec --raw -- vendor/bin/active-drupal dr:local -- "$@"
+  fi
+  exec ddev exec --raw -- dr ${DDEV_PRIMARY_URL:+"--url=$DDEV_PRIMARY_URL"} "$@"
+fi
+
+environment="${1#@}"
+shift
+if [[ ! "$environment" =~ ^[a-z][a-z0-9-]*$ ]]; then
+  echo "\"@$environment\" is no name of an environment. Use @prod, @dev or @pr-12." >&2
+  exit 1
+fi
+settings="${DDEV_APPROOT:-.}/.ddev/active-drupal.local.env"
+if [ ! -f "$settings" ]; then
+  echo "Create $settings with ACTIVE_DRUPAL_SSH_HOST, ACTIVE_DRUPAL_SSH_USER and ACTIVE_DRUPAL_SSH_PORT first." >&2
+  exit 1
+fi
+# shellcheck source=/dev/null
+. "$settings"
+: "${ACTIVE_DRUPAL_SSH_HOST:?is not set in $settings}"
+: "${ACTIVE_DRUPAL_SSH_USER:?is not set in $settings}"
+root="${ACTIVE_DRUPAL_PROJECT_ROOT:-active-drupal/__PROJECT__}"
+if [[ ! "$root" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+  echo "ACTIVE_DRUPAL_PROJECT_ROOT has an unexpected form." >&2
+  exit 1
+fi
+
+# The toolkit of the environment itself, with the PHP its site runs on.
+tool="$root/envs/$environment/current/vendor/bin/active-drupal"
+command="[ -f $tool ] || { echo 'There is no environment \"$environment\" on the host.' >&2; exit 1; }; "
+command+="PATH=\"\$(cd $root && pwd)/bin/path:\$PATH\" exec php $tool dr --attach $environment --"
+for argument in "$@"; do
+  # In single quotes, so that the shell on the host leaves it as it is.
+  command+=" '${argument//\'/\'\\\'\'}'"
+done
+
+options=(-p "${ACTIVE_DRUPAL_SSH_PORT:-22}")
+if [ -n "${ACTIVE_DRUPAL_SSH_KEY:-}" ]; then
+  options+=(-i "$ACTIVE_DRUPAL_SSH_KEY" -o IdentitiesOnly=yes)
+fi
+if [ -t 0 ] && [ -t 1 ]; then
+  options+=(-t -o LogLevel=ERROR)
+fi
+# shellcheck disable=SC2029 # The command is put together here on purpose.
+exec ssh "${options[@]}" "$ACTIVE_DRUPAL_SSH_USER@$ACTIVE_DRUPAL_SSH_HOST" "$command"

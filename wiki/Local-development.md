@@ -7,7 +7,7 @@ mkdir my-site && cd my-site
 ddev config --project-type=drupal11 --docroot=web --php-version=8.5 --database=mariadb:11.4
 ddev start
 ddev composer create-project drupal/recommended-project
-ddev composer require drush/drush
+ddev composer require drush/drush:^15.0
 ```
 
 Use the PHP and database versions of the hosting, so that what works locally works there. Then continue with [[Getting started]].
@@ -24,38 +24,41 @@ Then get a database in one of two ways.
 
 ### From the sanitized copy of production
 
-For people whose SSH key is allowed on the hosting. Create `.ddev/active-drupal.local.env`, a file that is not committed:
+For people whose SSH key is allowed on the hosting. The file `.ddev/active-drupal.local.env` says where that is. `active-drupal setup` writes it on the computer it runs on; elsewhere create it. It is not committed:
 
 ```
 ACTIVE_DRUPAL_SSH_HOST=shell.example.com
 ACTIVE_DRUPAL_SSH_USER=account
 ACTIVE_DRUPAL_SSH_PORT=22
+ACTIVE_DRUPAL_SSH_KEY=/home/me/.ssh/id_ed25519
 ```
+
+The key is optional. Name it when you have several: SSH then offers the host only this one, and hosts hang up after a few wrong ones.
 
 Then:
 
 ```bash
 ddev pull-sanitized
-ddev drush user:login
+ddev dr user:login
 ```
 
-The command fetches the newest sanitized copy from the host, imports it and runs `drush deploy`. The copy holds no working passwords and no real e-mail addresses. See [[Sanitized data]].
+The command fetches the newest sanitized copy from the host, imports it and runs `dr deploy`. The copy holds no working passwords and no real e-mail addresses. See [[Sanitized data]].
 
 ### From a fresh install
 
 The same steps a new environment on the hosting goes through. With the default `deploy.install.arguments`:
 
 ```bash
-ddev drush site:install --existing-config --yes
+ddev dr site:install --existing-config
 ```
 
 With a profile that has an install hook, such as Standard:
 
 ```bash
-ddev drush site:install standard --yes
-ddev drush php:script vendor/radimklaska/active-drupal/drupal/align-site-uuid.php
-ddev drush deploy --yes
-ddev drush config:import --yes
+ddev dr site:install standard
+ddev dr php:script vendor/radimklaska/active-drupal/drupal/align-site-uuid.php
+ddev dr deploy
+ddev dr config:import
 ```
 
 The second command gives the new site the identifier that the exported configuration carries. Without it Drupal refuses to import configuration "from another site".
@@ -65,11 +68,32 @@ The second command gives the new site the identifier that the exported configura
 Change it in the user interface of the local site, export it and commit the result:
 
 ```bash
-ddev drush config:export --yes
+ddev dr config:export
 git add config && git commit
 ```
 
 Production blocks configuration changes in the user interface when the Configuration Read-only module is installed, so that the repository stays the only source.
+
+## dr on every environment
+
+`ddev dr` runs `dr` on your computer. With the name of an environment in front it runs there, over your own SSH:
+
+```bash
+ddev dr status                      # the local site, also called @local
+ddev dr @dev status
+ddev dr @pr-12 user:login
+ddev dr @prod watchdog:show --count=20
+```
+
+There is no list to keep: `@pr-<number>` works as soon as the preview is deployed. It needs `.ddev/active-drupal.local.env` (see above) and a release with this version of the toolkit in that environment. Projects that had active-drupal before get the command with `vendor/bin/active-drupal init`.
+
+Commands that can empty the database (`sql:drop`, `install`, `site:install`) are refused on `@prod`. This protects from slips and is no access control: every other command runs there as you type it, also ones that change data, such as `sql:query`, `php:eval` or `config:set`.
+
+`dr` has no command that copies between sites, as `drush sql:sync` did. `ddev pull-sanitized` brings the data of production here without the personal data.
+
+## Drupal 12
+
+Drush 15 needs `chi-teck/drupal-code-generator`, which has no stable release for Drupal 12 yet (December 2026). Until it has one, a project with Drupal 12 has to allow the development version itself: `composer require -W drush/drush:^15.0 "chi-teck/drupal-code-generator:^4@dev"`.
 
 ## The checks
 

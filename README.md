@@ -31,14 +31,14 @@ A project gets one configuration file, `active-drupal.yml`, and six short workfl
 
 ## Requirements
 
-- A Composer-based Drupal 11 project with Drush 13 or 15, in a GitHub repository. Drush 15 runs as `dr`; everywhere in the toolkit you keep writing Drush 13 commands, such as `drush deploy`, and they are translated.
+- A Composer-based project with Drupal 11.5 or newer and Drush 15, in a GitHub repository. Everything runs through `dr`, the command line tool of Drupal core. Core has few commands so far; Drush 15 adds the others, such as `dr deploy`.
 - Hosting with SSH access, `rsync`, PHP 8.3 or newer on the command line, MariaDB or MySQL, and a crontab
 - A domain whose subdomains can point at the hosting, with a certificate that covers them
 
 ## Quick start
 
 ```bash
-composer require drush/drush radimklaska/active-drupal:dev-main
+composer require drush/drush:^15.0 radimklaska/active-drupal:dev-main
 composer config --json extra.drupal-scaffold.allowed-packages '["radimklaska/active-drupal"]'
 vendor/bin/active-drupal init --project=my-site --domain=example.com
 composer install
@@ -109,7 +109,7 @@ A project that was set up earlier gets nothing until it runs `init` again, which
 
 ### Checks in DDEV and visual comparison
 
-The checks of a pull request run in DDEV on GitHub. When the workflow gets the deploy secrets, the browser tests run on the database of the development site, brought up to date with `drush deploy`; without them, for example for a fork, they run on a freshly installed site. Pull requests to the branch of production (releases, hotfixes and automatic updates) use the sanitized copy of production instead.
+The checks of a pull request run in DDEV on GitHub. When the workflow gets the deploy secrets, the browser tests run on the database of the development site, brought up to date with `dr deploy`; without them, for example for a fork, they run on a freshly installed site. Pull requests to the branch of production (releases, hotfixes and automatic updates) use the sanitized copy of production instead.
 
 ```yaml
 deploy:

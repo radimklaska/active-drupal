@@ -167,12 +167,12 @@ final class ProjectConfigTest extends TestCase
     public function testOptionalSettingsByPath(): void
     {
         $config = ProjectConfig::fromArray(self::minimal() + [
-            'deploy' => ['keep_releases' => 5, 'install' => ['post' => ['drush cr']]],
+            'deploy' => ['keep_releases' => 5, 'install' => ['post' => ['dr cr']]],
         ]);
 
         self::assertSame(5, $config->int('deploy.keep_releases', 3, 2, 20));
         self::assertSame(3, $config->int('deploy.missing', 3, 2, 20));
-        self::assertSame(['drush cr'], $config->stringList('deploy.install.post'));
+        self::assertSame(['dr cr'], $config->stringList('deploy.install.post'));
         self::assertSame([], $config->stringList('deploy.install.missing'));
     }
 
@@ -197,7 +197,7 @@ final class ProjectConfigTest extends TestCase
         }
     }
 
-    public function testInstallStepsAreReadAsDrushCommands(): void
+    public function testInstallStepsAreReadAsCommandsOfDr(): void
     {
         $config = ProjectConfig::fromArray(['project' => 'demo', 'domain' => 'example.com']);
         self::assertSame(['--existing-config'], $config->installArguments());
@@ -205,11 +205,11 @@ final class ProjectConfigTest extends TestCase
 
         $config = ProjectConfig::fromArray(['project' => 'demo', 'domain' => 'example.com', 'deploy' => ['install' => [
             'arguments' => ['standard', '--locale=cs'],
-            'post' => ['drush php:script scripts/content.php', 'drush  config:set system.site name "My site" --yes'],
+            'post' => ['dr php:script scripts/content.php', 'dr  config:set system.site name "My site"'],
         ]]]);
         self::assertSame(['standard', '--locale=cs'], $config->installArguments());
         self::assertSame(
-            [['php:script', 'scripts/content.php'], ['config:set', 'system.site', 'name', 'My site', '--yes']],
+            [['php:script', 'scripts/content.php'], ['config:set', 'system.site', 'name', 'My site']],
             $config->installPostSteps(),
         );
 

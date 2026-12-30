@@ -187,15 +187,14 @@ jobs:
           ACTIVE_DRUPAL_PROJECT_DIR: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          # The toolkit knows how to run every supported version of Drush.
-          drush() { php .active-drupal-toolkit/bin/active-drupal drush:local -- "$@"; }
+          dr() { php .active-drupal-toolkit/bin/active-drupal dr:local -- "$@"; }
           composer install --prefer-dist --no-interaction --no-progress
           mapfile -t arguments < <(jq -r '.install.arguments[]' "$RUNNER_TEMP/plan.json")
-          drush site:install "${arguments[@]}" --yes \
+          dr site:install "${arguments[@]}" \
             --db-url=mysql://drupal:drupal@127.0.0.1:3306/drupal --account-pass="$(openssl rand -hex 16)"
-          drush php:script vendor/radimklaska/active-drupal/drupal/align-site-uuid.php
-          drush deploy --yes
-          drush config:import --yes
+          dr php:script vendor/radimklaska/active-drupal/drupal/align-site-uuid.php
+          dr deploy
+          dr config:import
 
       - name: Update the packages
         id: update
@@ -253,10 +252,10 @@ jobs:
           ACTIVE_DRUPAL_PROJECT_DIR: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          drush() { php .active-drupal-toolkit/bin/active-drupal drush:local -- "$@"; }
-          drush updatedb --yes
-          drush cache:rebuild
-          drush config:export --yes
+          dr() { php .active-drupal-toolkit/bin/active-drupal dr:local -- "$@"; }
+          dr updatedb
+          dr cache:rebuild
+          dr config:export
 
       - name: Update the test tools along with the site
         if: ${{ steps.update.outputs.changed == 'true' && inputs.kind == 'compatible' && steps.settings.outputs.browser-tests == 'true' }}

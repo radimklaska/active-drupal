@@ -15,7 +15,7 @@ All environments of a project share one hosting account. That is what makes the 
 - The build job, which runs Composer and so the code of dependencies, has no secrets. The deploy job has them and runs only the scripts of the toolkit.
 - The SSH connection checks the server against host keys you stored. The workflows do not connect to a server that presents another key.
 - The hosting API key stays on the GitHub runner. It is not sent to the hosting.
-- Passwords are passed to programs through standard input, environment variables or private files, not as command-line arguments, where other users of a shared server could see them. There is one exception: Drush takes the password of the first account as an argument while it installs a site. That password is random and is replaced a moment later by one that never was an argument.
+- Passwords are passed to programs through standard input, environment variables or private files, not as command-line arguments, where other users of a shared server could see them. There is one exception: the installer takes the password of the first account as an argument while it installs a site. That password is random and is replaced a moment later by one that never was an argument.
 - Files with secrets on the host are readable by the account only and lie outside the web roots.
 - Workflow logs of a public repository are public. The workflows print no secret values, and the Operations workflow has a fixed list of operations: it cannot be used to run an arbitrary command or to print a login link.
 - Operation inputs are checked against strict patterns before they are used.

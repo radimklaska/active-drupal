@@ -7,7 +7,7 @@ namespace ActiveDrupal\Service;
 use ActiveDrupal\Config\Environment;
 use ActiveDrupal\Config\ProjectConfig;
 use ActiveDrupal\Context;
-use ActiveDrupal\Drupal\Drush;
+use ActiveDrupal\Drupal\Dr;
 use ActiveDrupal\Host\Layout;
 use ActiveDrupal\Host\Lock;
 use ActiveDrupal\Host\ReleaseId;
@@ -69,8 +69,8 @@ final class Deployer
             $db = $data['database'];
             $database = $context->database($env);
             $database->waitUntilReachable($db);
-            $drush = $context->drush($config);
-            if (($problem = $drush->problem($releaseDir)) !== null) {
+            $dr = $context->dr($config);
+            if (($problem = $dr->problem($releaseDir)) !== null) {
                 throw new DeployFailedException($problem);
             }
             $envFile = $layout->envFile($env);
@@ -111,16 +111,16 @@ final class Deployer
                 if ($mode === 'install') {
                     $this->install($config, $environment, $releaseDir, $envFile);
                 } elseif ($mode === 'seed') {
-                    $context->step('Applying this release to the copied data (drush deploy)');
-                    $this->applyRelease($drush, $environment, $releaseDir, $envFile);
+                    $context->step('Applying this release to the copied data (dr deploy)');
+                    $this->applyRelease($dr, $environment, $releaseDir, $envFile);
                 }
                 $context->step('Switching the live release');
                 $releases->activate($env, $release);
                 $activated = true;
                 $context->info($context->adapter($config)->linkRoute($environment, $layout->currentLink($env) . '/web'));
                 if ($mode === 'update') {
-                    $context->step('Running database updates and importing configuration (drush deploy)');
-                    $this->applyRelease($drush, $environment, $releaseDir, $envFile);
+                    $context->step('Running database updates and importing configuration (dr deploy)');
+                    $this->applyRelease($dr, $environment, $releaseDir, $envFile);
                     $after = $this->fingerprint($database, $db);
                     if ($before !== null && $after !== null) {
                         $changes = [
@@ -215,7 +215,7 @@ final class Deployer
             } else {
                 $releases->activate($env, $target);
             }
-            $context->drush($config)->mustRun($layout->releaseDir($env, $target), $layout->envFile($env), $environment->url(), ['cache:rebuild']);
+            $context->dr($config)->mustRun($layout->releaseDir($env, $target), $layout->envFile($env), $environment->url(), ['cache:rebuild']);
             if ($context->maintenance()->active($env)) {
                 $context->warn(sprintf('"%1$s" was closed for maintenance before and stays closed: reopen it with "active-drupal maintenance %1$s --off".', $env));
             } else {
@@ -292,58 +292,58 @@ final class Deployer
     private function install(ProjectConfig $config, Environment $environment, string $releaseDir, string $envFile): void
     {
         $context = $this->context;
-        $drush = $context->drush($config);
+        $dr = $context->dr($config);
         $arguments = $config->installArguments();
-        $context->step('Empty database: installing the site (drush site:install ' . implode(' ', $arguments) . ')');
-        // Drush takes the first password as an argument only. It is random, hidden in the output and
+        $context->step('Empty database: installing the site (site:install ' . implode(' ', $arguments) . ')');
+        // The installer takes the first password as an argument only. It is random, hidden in the output and
         // replaced straight away below, before the site is reachable. Log in with one-time links
-        // (drush user:login).
+        // (dr user:login).
         $context->shell()->mask($password = Secrets::token(32));
-        $drush->mustRun($releaseDir, $envFile, $environment->url(), array_merge(
+        $dr->mustRun($releaseDir, $envFile, $environment->url(), array_merge(
             ['site:install'],
             $arguments,
-            ['--account-name=' . (string) $config->get('deploy.install.account', 'admin'), '--account-pass=' . $password, '--yes']
+            ['--account-name=' . (string) $config->get('deploy.install.account', 'admin'), '--account-pass=' . $password]
         ));
         $this->scrambleAdministratorPassword($config, $environment, $releaseDir, $envFile);
 
         // A site installed from a profile is a different site than the one the configuration was
         // exported from, as far as Drupal can tell. Give it that site's identity, then bring it to
         // the state of the release the same way every later deploy does.
-        $drush->mustRun($releaseDir, $envFile, $environment->url(), ['php:script', dirname(__DIR__, 2) . '/drupal/align-site-uuid.php']);
-        $context->step('Applying the configuration of this release (drush deploy)');
-        $drush->mustRun($releaseDir, $envFile, $environment->url(), ['deploy', '--yes']);
+        $dr->mustRun($releaseDir, $envFile, $environment->url(), ['php:script', dirname(__DIR__, 2) . '/drupal/align-site-uuid.php']);
+        $context->step('Applying the configuration of this release (dr deploy)');
+        $dr->mustRun($releaseDir, $envFile, $environment->url(), ['deploy']);
         // Modules that change what is imported (Configuration Split) take part from the second import on.
-        $drush->mustRun($releaseDir, $envFile, $environment->url(), ['config:import', '--yes']);
+        $dr->mustRun($releaseDir, $envFile, $environment->url(), ['config:import']);
 
         foreach ($config->installPostSteps() as $step) {
-            $context->step('After install: drush ' . implode(' ', $step));
-            $drush->mustRun($releaseDir, $envFile, $environment->url(), $step);
+            $context->step('After install: dr ' . implode(' ', $step));
+            $dr->mustRun($releaseDir, $envFile, $environment->url(), $step);
         }
-        $drush->mustRun($releaseDir, $envFile, $environment->url(), ['cache:rebuild']);
+        $dr->mustRun($releaseDir, $envFile, $environment->url(), ['cache:rebuild']);
     }
 
     /**
      * Brings an existing database to the code and configuration of a release.
      *
-     * Drush 15 runs all steps of "deploy" in one process. When the import uninstalls a module, that
+     * "dr" runs all steps of "deploy" in one process. When the import uninstalls a module, that
      * process still finds its classes and caches them again after its own cache rebuild, and every
      * page of the site then fails. A rebuild in a process of its own starts without them.
      */
-    private function applyRelease(Drush $drush, Environment $environment, string $releaseDir, string $envFile): void
+    private function applyRelease(Dr $dr, Environment $environment, string $releaseDir, string $envFile): void
     {
-        $drush->mustRun($releaseDir, $envFile, $environment->url(), ['deploy', '--yes']);
-        $drush->mustRun($releaseDir, $envFile, $environment->url(), ['cache:rebuild']);
+        $dr->mustRun($releaseDir, $envFile, $environment->url(), ['deploy']);
+        $dr->mustRun($releaseDir, $envFile, $environment->url(), ['cache:rebuild']);
     }
 
     /**
      * Gives the first account a password nobody has seen.
      *
-     * The value travels in the environment of the Drush process, which only the
+     * The value travels in the environment of the "dr" process, which only the
      * account itself can read; command line arguments are visible more widely.
      */
     private function scrambleAdministratorPassword(ProjectConfig $config, Environment $environment, string $releaseDir, string $envFile): void
     {
-        $this->context->drush($config)->mustRun(
+        $this->context->dr($config)->mustRun(
             $releaseDir,
             $envFile,
             $environment->url(),
@@ -422,7 +422,7 @@ final class Deployer
                 // The release that is live again had no usable database before this deploy either.
                 $database->dropAllTables($db);
             }
-            $context->drush($config)->run($layout->releaseDir($env, $previous), $layout->envFile($env), $environment->url(), ['cache:rebuild']);
+            $context->dr($config)->run($layout->releaseDir($env, $previous), $layout->envFile($env), $environment->url(), ['cache:rebuild']);
 
             return true;
         } catch (\Throwable $e) {

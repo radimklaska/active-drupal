@@ -54,9 +54,9 @@ final class DeployTest extends TestCase
         // nothing ran against a live address before that.
         self::assertSame(
             ['dev:site:install', 'dev:php:eval', 'dev:php:script', 'dev:deploy', 'dev:config:import', 'dev:cache:rebuild'],
-            $sandbox->drushCommands(),
+            $sandbox->drCommands(),
         );
-        $log = $sandbox->drushLog();
+        $log = $sandbox->drLog();
         self::assertContains('--existing-config', $log[0]['arguments']);
         self::assertTrue($log[1]['new_password_in_environment']);
         $password = null;
@@ -97,7 +97,7 @@ final class DeployTest extends TestCase
         self::assertSame($second, basename((string) readlink($sandbox->layout->currentLink('dev'))));
         self::assertFileExists($sandbox->layout->backupsDir('dev') . '/predeploy-' . $second . '.sql.gz');
         // The rebuild in a process of its own drops what "deploy" cached of uninstalled modules.
-        self::assertSame(['dev:deploy', 'dev:cache:rebuild'], array_slice($sandbox->drushCommands(), 6));
+        self::assertSame(['dev:deploy', 'dev:cache:rebuild'], array_slice($sandbox->drCommands(), 6));
         $db = EnvFile::read($sandbox->layout->envFile('dev'))['database'];
         self::assertContains('deployed ' . $second, $sandbox->database->content($db)['log']);
         // The credentials of an existing environment are kept as they are.
@@ -144,7 +144,7 @@ final class DeployTest extends TestCase
         self::assertSame('rolled-back', end($deployments)['result']);
         self::assertSame($broken, end($deployments)['release']);
         // The release that works again had its caches rebuilt.
-        $last = $sandbox->drushLog();
+        $last = $sandbox->drLog();
         self::assertSame(['release' => $first, 'command' => 'cache:rebuild'], ['release' => end($last)['release'], 'command' => end($last)['command']]);
     }
 
@@ -163,7 +163,7 @@ final class DeployTest extends TestCase
         self::assertSame(1, $code);
         self::assertStringContainsString('HTTP 500', $sandbox->lastOutput);
         self::assertSame($first, basename((string) readlink($sandbox->layout->currentLink('dev'))));
-        // "drush deploy" of the broken release had changed the database; the snapshot undid that.
+        // "dr deploy" of the broken release had changed the database; the snapshot undid that.
         self::assertSame($before, $sandbox->database->content($db));
         // The site was closed only while its database was replaced.
         self::assertFileDoesNotExist($sandbox->layout->maintenanceFile('dev'));
@@ -234,14 +234,14 @@ final class DeployTest extends TestCase
 
         $db = EnvFile::read($sandbox->layout->envFile('pr-7'))['database'];
         self::assertSame(['sanitized copy of production', 'deployed ' . $preview], $sandbox->database->content($db)['log']);
-        self::assertSame(['pr-7:deploy', 'pr-7:cache:rebuild'], $sandbox->drushCommands());
+        self::assertSame(['pr-7:deploy', 'pr-7:cache:rebuild'], $sandbox->drCommands());
         self::assertSame('preview', EnvFile::read($sandbox->layout->envFile('pr-7'))['type']);
         self::assertTrue(is_link($sandbox->home . '/example.com/sub/pr-7'));
 
         // Production never starts from a copy.
         $production = $sandbox->upload('prod');
         self::assertSame(0, $sandbox->deploy('prod', $production), $sandbox->lastOutput);
-        self::assertContains('prod:site:install', $sandbox->drushCommands());
+        self::assertContains('prod:site:install', $sandbox->drCommands());
     }
 
     public function testPreviewLimitIsEnforced(): void
@@ -283,7 +283,7 @@ final class DeployTest extends TestCase
 
         self::assertSame(1, $sandbox->deploy('dev', $release));
         self::assertStringContainsString('must include the active-drupal settings', $sandbox->lastOutput);
-        self::assertSame([], $sandbox->drushCommands());
+        self::assertSame([], $sandbox->drCommands());
     }
 
     public function testNewEnvironmentWithoutADatabaseIsRefused(): void

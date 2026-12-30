@@ -60,7 +60,7 @@ final class CronCommand extends BaseCommand
                 continue;
             }
             try {
-                $result = $context->drush($config)->run($layout->releaseDir($name, $release), $layout->envFile($name), $config->environment($name)->url(), ['cron'], false, 900.0);
+                $result = $context->dr($config)->run($layout->releaseDir($name, $release), $layout->envFile($name), $config->environment($name)->url(), ['cron'], false, 900.0);
             } finally {
                 $lock->release();
             }

@@ -8,18 +8,21 @@ use ActiveDrupal\Host\Shell;
 use ActiveDrupal\Host\ShellResult;
 
 /**
- * Runs Drush from a given release against a given environment.
+ * Runs "dr", the command line tool of Drupal core, from a given release against a given environment.
  *
- * Callers use the commands and options of Drush 13. Drush 15 has no program of its own:
- * it adds commands to "dr", which belongs to Drupal core. This class translates.
+ * Core alone has few commands so far. The others that a deploy needs come from Drush 15,
+ * which has no program of its own and adds its commands to "dr".
  */
-class Drush
+class Dr
 {
+    private const LAUNCHER = '/vendor/bin/dr';
+
     /**
-     * @param string $php command or path of the PHP to run Drush with
+     * @param string $php command or path of the PHP to run "dr" with
      * @param string|null $pathDir directory this class may keep a "php" command in, see pathWithPhp()
+     * @param string|null $installer script that installs a site; tests replace it
      */
-    public function __construct(private readonly Shell $shell, private readonly string $php, private readonly ?string $pathDir = null)
+    public function __construct(private readonly Shell $shell, private readonly string $php, private readonly ?string $pathDir = null, private readonly ?string $installer = null)
     {
     }
 
@@ -60,22 +63,15 @@ class Drush
     }
 
     /**
+     * Like run(), but the command reads the input and writes to the terminal of this process, and may ask questions.
+     *
      * @param list<string> $arguments
      *
-     * @return list<string>
+     * @return int exit code
      */
-    private function command(string $releaseDir, ?string $uri, array $arguments): array
+    public function attach(string $releaseDir, ?string $envFile, ?string $uri, array $arguments): int
     {
-        $launcher = $this->launcher($releaseDir);
-        if (basename($launcher) === 'dr') {
-            return $this->commandForDr($launcher, $releaseDir, $uri, $arguments);
-        }
-        $command = [$this->php, $launcher, '--root=' . $releaseDir . '/web', '--no-interaction'];
-        if ($uri !== null) {
-            $command[] = '--uri=' . $uri;
-        }
-
-        return array_merge($command, $arguments);
+        return $this->shell->attach($this->command($releaseDir, $uri, $arguments, true), $releaseDir, $this->environment($envFile));
     }
 
     /**
@@ -83,67 +79,54 @@ class Drush
      *
      * @return list<string>
      */
-    private function commandForDr(string $launcher, string $releaseDir, ?string $uri, array $arguments): array
+    private function command(string $releaseDir, ?string $uri, array $arguments, bool $interactive = false): array
     {
-        $translated = [];
-        foreach ($arguments as $argument) {
-            if (in_array($argument, ['--yes', '-y'], true) || str_starts_with($argument, '--root=')) {
-                // Many commands refuse "--yes" now. "--no-interaction" gives the same answer.
-                continue;
-            }
-            $translated[] = str_starts_with($argument, '--uri=') ? '--url=' . substr($argument, 6) : $argument;
+        // Core brings this one, so a rollback can use it whatever Drush the older release has.
+        $problem = ($arguments[0] ?? '') === 'cache:rebuild' ? $this->launcherProblem($releaseDir) : $this->problem($releaseDir);
+        if ($problem !== null) {
+            throw new \RuntimeException($problem);
         }
-        if (in_array($translated[0] ?? '', ['site:install', 'site-install', 'si'], true)) {
-            // Gone from Drush, and "dr install" knows neither exported configuration nor the database of settings.php.
+        $url = $uri === null ? [] : ['--url=' . $uri];
+        if (($arguments[0] ?? '') === 'site:install') {
+            // "dr install" of core knows neither exported configuration nor the database of settings.php.
             return array_merge(
-                [$this->php, dirname(__DIR__, 2) . '/drupal/install-site.php', '--root=' . $releaseDir . '/web'],
-                $uri === null ? [] : ['--url=' . $uri],
-                array_slice($translated, 1),
+                [$this->php, $this->installer ?? dirname(__DIR__, 2) . '/drupal/install-site.php', '--root=' . $releaseDir . '/web'],
+                $url,
+                array_slice($arguments, 1),
             );
         }
-        $script = $translated[1] ?? '';
-        if (in_array($translated[0] ?? '', ['php:script', 'scr'], true) && !str_starts_with($script, '/') && is_file($releaseDir . '/' . $script)) {
+        $script = $arguments[1] ?? '';
+        if (($arguments[0] ?? '') === 'php:script' && !str_starts_with($script, '/') && is_file($releaseDir . '/' . $script)) {
             // "dr" works from the web root, so a path relative to the project would lead nowhere.
-            $translated[1] = $releaseDir . '/' . $script;
+            $arguments[1] = $releaseDir . '/' . $script;
         }
 
-        return array_merge([$this->php, $launcher, '--no-interaction'], $uri === null ? [] : ['--url=' . $uri], $translated);
+        return array_merge([$this->php, $releaseDir . self::LAUNCHER], $interactive ? [] : ['--no-interaction'], $url, $arguments);
     }
 
     /**
-     * The PHP file that starts Drush.
-     *
-     * Composer puts a shell script at vendor/bin/drush, which the chosen PHP cannot run: it
-     * would print the script and report success. So nothing but a PHP file is accepted.
-     */
-    private function launcher(string $releaseDir): string
-    {
-        $candidates = ['/vendor/bin/drush.php', '/vendor/drush/drush/drush.php', '/vendor/bin/drush'];
-        if (is_dir($releaseDir . '/vendor/drush/drush')) {
-            // Drupal core has "dr" with every Drush, so it comes last. Alone it lacks most commands.
-            $candidates[] = '/vendor/bin/dr';
-        }
-        foreach ($candidates as $candidate) {
-            $file = $releaseDir . $candidate;
-            if (is_file($file) && str_contains((string) file_get_contents($file, false, null, 0, 200), '<?php')) {
-                return $file;
-            }
-        }
-
-        throw new \RuntimeException('This release has no Drush that can be run. Add it to the project: composer require drush/drush');
-    }
-
-    /**
-     * Why Drush cannot work in a release, or null when it can.
+     * Why "dr" cannot do the work in a release, or null when it can.
      */
     public function problem(string $releaseDir): ?string
     {
-        try {
-            $launcher = $this->launcher($releaseDir);
-        } catch (\RuntimeException $e) {
-            return $e->getMessage();
+        if (is_file($releaseDir . '/vendor/drush/drush/drush.php')) {
+            return 'This release has an old Drush. active-drupal needs Drush 15, which adds its commands to "dr": composer require -W drush/drush:^15.0';
         }
-        if (basename($launcher) === 'dr' && !is_file($releaseDir . '/vendor/autoload_runtime.php')) {
+        if (!is_dir($releaseDir . '/vendor/drush/drush')) {
+            return 'This release has no Drush, and "dr" of Drupal core alone lacks the commands of a deploy. Add it to the project: composer require drush/drush:^15.0';
+        }
+
+        return $this->launcherProblem($releaseDir);
+    }
+
+    private function launcherProblem(string $releaseDir): ?string
+    {
+        $launcher = $releaseDir . self::LAUNCHER;
+        // Nothing but a PHP file is accepted: PHP would print a shell script and report success.
+        if (!is_file($launcher) || !str_contains((string) file_get_contents($launcher, false, null, 0, 200), '<?php')) {
+            return 'This release has no vendor/bin/dr. It comes with Drupal 11.5 and later.';
+        }
+        if (!is_file($releaseDir . '/vendor/autoload_runtime.php')) {
             return 'vendor/autoload_runtime.php is missing, and "dr" needs it. Allow the Composer plugin symfony/runtime in composer.json (config.allow-plugins).';
         }
 
@@ -168,11 +151,10 @@ class Drush
     }
 
     /**
-     * A PATH on which "php" is the PHP this class runs Drush with.
+     * A PATH on which "php" is the PHP this class runs "dr" with.
      *
-     * Drush does part of its work in further Drush processes ("drush deploy" starts one per
-     * step) and starts them with whatever "php" the PATH offers. On a host with several PHP
-     * versions that can be another one than the web server runs.
+     * Commands may start further PHP processes, with whatever "php" the PATH offers. On a
+     * host with several PHP versions that can be another one than the web server runs.
      */
     private function pathWithPhp(): ?string
     {

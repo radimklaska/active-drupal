@@ -8,7 +8,7 @@ use ActiveDrupal\Drupal\Database;
 use ActiveDrupal\Host\Shell;
 
 /**
- * Keeps each "database" as a JSON file, shared with the fake Drush script.
+ * Keeps each "database" as a JSON file, shared with the fake "dr" script.
  */
 final class FakeDatabase extends Database
 {

@@ -43,7 +43,7 @@ Commands used most:
 | Command | Purpose |
 |---|---|
 | `status` | The same table as the `status` operation. `--json` for scripts. |
-| `drush <environment> -- <drush command>` | Runs Drush in the live release of an environment. |
+| `dr <environment> -- <command>` | Runs a command of `dr` in the live release of an environment. |
 | `backup`, `backup:list`, `restore` | See [[Backups]]. |
 | `sanitize`, `sync` | See [[Sanitized data]]. |
 | `rollback <environment>` | `--to=<release>`, `--with-db`. |
@@ -58,19 +58,24 @@ Commands used most:
 Accounts on copies of production have no password, and the first administrator of a new site has a random one. Use a one-time link:
 
 ```bash
-bin/active-drupal drush prod -- user:login
-bin/active-drupal drush pr-12 -- user:login --name=editor
+bin/active-drupal dr prod -- user:login
+bin/active-drupal dr pr-12 -- user:login --name=editor
 ```
 
 Run this over SSH and never through a workflow: the link is as good as a password, and workflow logs can be read by others.
 
-### Any Drush command
+### Any command of dr
 
 ```bash
-bin/active-drupal drush dev -- status
-bin/active-drupal drush prod -- watchdog:show --count=20
-bin/active-drupal drush prod -- config:status
+bin/active-drupal dr dev -- status
+bin/active-drupal dr prod -- watchdog:show --count=20
+bin/active-drupal dr prod -- config:status
+bin/active-drupal dr dev --attach -- sql:cli       # with your terminal, for commands that ask or wait
 ```
+
+Commands that can empty the database (`sql:drop`, `install`, `site:install`) are refused on production.
+
+From a developer's computer the same is `ddev dr @prod config:status`, see [[Local development]].
 
 ## Maintenance mode
 
@@ -108,7 +113,7 @@ When a service refuses a message, the **Notifications** run fails. Deploys are n
 |---|---|
 | Deploys and operations | The workflow runs on GitHub. |
 | Scheduled jobs on the host | `active-drupal/<project>/shared/logs/cron.log` |
-| Drupal's log | `bin/active-drupal drush prod -- watchdog:show` |
+| Drupal's log | `bin/active-drupal dr prod -- watchdog:show` |
 | Web server and PHP errors | Active24: the `logs` directory of the domain, and the hosting panel. |
 
 ## Disk space

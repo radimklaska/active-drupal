@@ -57,7 +57,7 @@ class Shell
     ): ShellResult {
         $this->output->writeln('<comment>$ ' . $this->describe($command) . '</comment>', OutputInterface::VERBOSITY_VERBOSE);
         if ($cwd !== null) {
-            // Some programs, Drush among them, take the working directory from this variable
+            // Some programs take the working directory from this variable
             // and not from the process. Over SSH it still names the home directory.
             $env += ['PWD' => $cwd];
         }
@@ -105,6 +105,24 @@ class Shell
         }
 
         return $result;
+    }
+
+    /**
+     * Runs a program on the input, output and terminal of this process.
+     *
+     * @param list<string> $command
+     * @param array<string, string> $env additional environment variables
+     *
+     * @return int exit code
+     */
+    public function attach(array $command, string $cwd, array $env = []): int
+    {
+        $process = proc_open($command, [STDIN, STDOUT, STDERR], $pipes, $cwd, $env + ['PWD' => $cwd] + getenv());
+        if ($process === false) {
+            throw new \RuntimeException('Cannot start ' . $this->describe($command));
+        }
+
+        return proc_close($process);
     }
 
     /**

@@ -194,8 +194,8 @@ final class BackupAndSanitizeTest extends TestCase
         self::assertSame([], glob($layout->tmpDir('scratch') . '/production-*') ?: []);
         $meta = json_decode((string) file_get_contents($layout->sanitizedMeta()), true);
         self::assertSame('prod', $meta['source']);
-        // Drush sanitized the scratch copy, addressed through the scratch settings file.
-        $log = $sandbox->drushLog();
+        // "dr" sanitized the scratch copy, addressed through the scratch settings file.
+        $log = $sandbox->drLog();
         self::assertSame(['scratch', 'sql:sanitize'], [end($log)['env'], end($log)['command']]);
     }
 

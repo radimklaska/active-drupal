@@ -20,7 +20,7 @@ The certificate does not cover the host name, or the DNS record is missing. Open
 **"Smoke test failed … does not contain …"**
 The site answers, but without the text named in `deploy.smoke.contains`. Either the deploy broke the page, or the text is no longer on it. The deploy was rolled back; the previous release is live.
 
-**`drush deploy` fails with "Configuration … from another site" or a UUID mismatch.**
+**`dr deploy` fails with "Configuration … from another site" or a UUID mismatch.**
 The site in the database was not installed from this configuration. For a new environment, check `deploy.install.arguments`. For local work, see "From a fresh install" in [[Local development]].
 
 **The site can not be installed from configuration because the profile has an install hook.**

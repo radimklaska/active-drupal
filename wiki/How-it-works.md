@@ -15,7 +15,7 @@
                                  ▼
  ┌─ Hosting account ─────────────────────────────────────────────┐
  │  active-drupal deploy <environment> <release>                 │
- │    snapshot → switch release → drush deploy → check → done    │
+ │    snapshot → switch release → dr deploy → check → done       │
  │    any failure → previous release and snapshot are put back   │
  └───────────────────────────────────────────────────────────────┘
 ```
@@ -91,7 +91,7 @@ On the host:
    - A new environment that is not production: the sanitized copy of production is loaded, when there is one.
    - Otherwise: the site is installed.
 9. **Switch.** The `current` link moves to the new release.
-10. **Update.** `drush deploy`: database updates, configuration import, cache rebuild, deploy hooks. Then the caches are rebuilt once more in a process of their own, because Drush 15 can cache classes of a module that the import has just uninstalled.
+10. **Update.** `dr deploy`: database updates, configuration import, cache rebuild, deploy hooks. Then the caches are rebuilt once more in a process of their own, because `dr deploy` can cache classes of a module that the import has just uninstalled.
 11. **Check.** The site is requested over HTTP and must answer as `deploy.smoke` says.
 12. **Tidy up.** Old releases and old snapshots are removed.
 

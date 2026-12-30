@@ -64,11 +64,11 @@ final class Sanitizer
             $database->import($scratchDb, $work);
             @unlink($work);
 
-            $context->step('Sanitizing the copy (drush sql:sanitize)');
-            $arguments = array_merge(['sql:sanitize', '--yes'], $config->stringList('sanitize.arguments'));
-            $context->drush($config)->mustRun($layout->releaseDir($production, $release), $layout->envFile($scratch), null, $arguments);
+            $context->step('Sanitizing the copy (dr sql:sanitize)');
+            $arguments = array_merge(['sql:sanitize'], $config->stringList('sanitize.arguments'));
+            $context->dr($config)->mustRun($layout->releaseDir($production, $release), $layout->envFile($scratch), null, $arguments);
 
-            // "drush sql:sanitize" gives every account the same known password. Remove passwords
+            // "dr sql:sanitize" gives every account the same known password. Remove passwords
             // altogether instead: on copies of production people log in with one-time links.
             if (in_array('users_field_data', $database->tables($scratchDb), true)) {
                 $database->execute($scratchDb, 'UPDATE users_field_data SET pass = NULL');
@@ -155,8 +155,8 @@ final class Sanitizer
                 || $context->maintenance()->reason($env) === self::CLOSED_BY_SYNC;
             $database->dropAllTables($data['database']);
             $database->import($data['database'], $layout->sanitizedDump());
-            $context->step('Applying this environment\'s code to the data (drush deploy)');
-            $context->drush($config)->mustRun($layout->releaseDir($env, $release), $layout->envFile($env), $environment->url(), ['deploy', '--yes']);
+            $context->step('Applying this environment\'s code to the data (dr deploy)');
+            $context->dr($config)->mustRun($layout->releaseDir($env, $release), $layout->envFile($env), $environment->url(), ['deploy']);
             if ($closedHere) {
                 $context->maintenance()->disable($env);
             }
