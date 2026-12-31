@@ -264,6 +264,10 @@ final class Deployer
                 . "  if (file_exists(\$active_drupal_settings)) {\n    include \$active_drupal_settings;\n  }\n"
             );
         }
+        // Drupal warns in its status report as long as the web server may change this file.
+        if (!@chmod($settings, 0444)) {
+            $this->context->warn('Could not make web/sites/default/settings.php read-only.');
+        }
         if (!str_contains((string) file_get_contents($releaseDir . '/web/index.php'), 'active-drupal release handover')) {
             $this->context->warn(
                 'web/index.php lacks the release handover block, so PHP may keep serving the previous release for some minutes. '

@@ -35,6 +35,10 @@ final class DeployTest extends TestCase
         self::assertSame('../../active-drupal/demo/envs/dev/current/web', readlink($route));
         self::assertFileExists($route . '/index.php');
 
+        // Drupal's status report wants settings.php protected from changes.
+        $settings = $layout->releaseDir('dev', $release) . '/web/sites/default/settings.php';
+        self::assertSame('0444', substr(sprintf('%o', fileperms($settings)), -4));
+
         // The settings file is private and holds what the release needs.
         self::assertSame('0600', substr(sprintf('%o', fileperms($layout->envFile('dev'))), -4));
         $env = EnvFile::read($layout->envFile('dev'));
