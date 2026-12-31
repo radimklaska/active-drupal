@@ -8,6 +8,9 @@
  * PHP may keep following the old target of that link for several minutes, so a
  * request can still start in a release that is no longer live. When that
  * happens, this block passes the request on to the release that is live.
+ *
+ * This file must not end with a line break: Composer adds one, and a second one
+ * would be sent before every response and cut off its last character.
  */
 
 (static function (): void {
