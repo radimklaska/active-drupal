@@ -350,6 +350,7 @@ jobs:
             echo "After install: dr ${words[*]}"
             dr "${words[@]}" < /dev/null
           done < <(jq -c '.install.post[]' "$RUNNER_TEMP/plan.json")
+          dr cache:rebuild
           dr status
           # After a clean install nothing may differ from the exported configuration.
           differences="$(dr config:status --format=json | jq -r 'keys[]')"
@@ -394,6 +395,7 @@ jobs:
           ddev composer install --no-dev --prefer-dist --no-interaction --no-progress
           ddev import-db --file="$RUNNER_TEMP/development/development.sql.gz"
           "$TOOLKIT/scripts/ddev-dr.sh" deploy
+          "$TOOLKIT/scripts/ddev-dr.sh" cache:rebuild
           VISUAL_URL="$SITE_URL" "$TOOLKIT/scripts/runner-visual.sh" take "$RUNNER_TEMP/development-plan.json" "$RUNNER_TEMP/pictures"
 
       - name: Go back to the change
@@ -412,8 +414,11 @@ jobs:
           set -euo pipefail
           ddev import-db --file="$RUNNER_TEMP/development/development.sql.gz"
           rm "$RUNNER_TEMP/development/development.sql.gz"
-          # What a deploy of this change does to the site.
+          # What a deploy of this change does to the site. The host rebuilds the caches once
+          # more in a process of its own too: "deploy" can cache what it read before the
+          # import, such as menu links that the configuration moves to another menu.
           "$TOOLKIT/scripts/ddev-dr.sh" deploy
+          "$TOOLKIT/scripts/ddev-dr.sh" cache:rebuild
 
       # Before the browser tests, which write and delete content.
       - name: Get the pictures of the development site
