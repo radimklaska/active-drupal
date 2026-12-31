@@ -30,7 +30,7 @@ For people whose SSH key is allowed on the hosting. The file `.ddev/active-drupa
 ACTIVE_DRUPAL_SSH_HOST=shell.example.com
 ACTIVE_DRUPAL_SSH_USER=account
 ACTIVE_DRUPAL_SSH_PORT=22
-ACTIVE_DRUPAL_SSH_KEY=/home/me/.ssh/id_ed25519
+ACTIVE_DRUPAL_SSH_KEY=/home/me/.ssh/my-site_deploy_rsa
 ```
 
 The key is optional. Name it when you have several: SSH then offers the host only this one, and hosts hang up after a few wrong ones.

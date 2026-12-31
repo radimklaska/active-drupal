@@ -11,6 +11,7 @@ use ActiveDrupal\Service\EnvironmentManager;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Console\Style\SymfonyStyle;
 
 abstract class BaseCommand extends Command
 {
@@ -60,5 +61,20 @@ abstract class BaseCommand extends Command
         $output->writeln(sprintf('<error>This would %s. Repeat the command with --yes to go ahead.</error>', $what));
 
         return false;
+    }
+
+    /**
+     * Asks, unless --yes was given. For commands a person runs on their own computer.
+     */
+    protected function agreed(SymfonyStyle $io, InputInterface $input, string $question): bool
+    {
+        if ($input->getOption('yes')) {
+            return true;
+        }
+        if (!$input->isInteractive()) {
+            throw new \RuntimeException($question . ' Repeat the command with --yes to agree.');
+        }
+
+        return $io->confirm($question, false);
     }
 }

@@ -52,7 +52,35 @@ See [[Secrets and settings]] for where each secret is.
 - Two-factor authentication on GitHub and in the hosting panel. Whoever controls either controls the site.
 - Protection of the branches `main` and `dev`: forbid force pushes and deletion of both, and let changes into `main` only through a pull request. `init` sets this up when the `gh` tool is signed in as an administrator of the repository, and the watchdog checks it. Do not make status checks required on `main`: the pull requests of the automatic updates have none of their own and could not be merged.
 - A copy of the backup encryption key outside the hosting.
-- Replacing the deploy key and the API key when someone who had access to them leaves.
+- Replacing the deploy key and the API key when someone who had access to them leaves. For the deploy key see "Replacing the deploy key" below.
+
+## The type of the deploy key
+
+`active-drupal setup` makes an RSA key of 4096 bits. NIST deprecated Ed25519 and P-256 on December 30, 2026 and disallows them after 2027; RSA of 2048 bits or more is acceptable through 2028, deprecated after that, and planned to be disallowed after 2032 ([the dates](https://csrc.nist.gov/projects/crypto-transitions)). Post-quantum keys are the goal, but the SSH server of the host has to support them first.
+
+Earlier versions made an Ed25519 key, and `setup` keeps using it as long as it is there.
+
+## Replacing the deploy key
+
+Do this when the type of the key is outdated, or when someone who had access to the key leaves. On the computer that ran `setup`, in the root of the project:
+
+```bash
+vendor/bin/active-drupal rotate-key
+```
+
+It makes a new key, lets it in on the host with the current one, checks that it may log in, and stores it as the repository secret `DEPLOY_SSH_KEY`. If a step fails, the current key stays in use; run the command again. The old key still works, so a deploy that is running is not interrupted. Check the new one with a workflow:
+
+```bash
+gh workflow run watchdog.yml
+```
+
+When it succeeded, and no older run is still going, remove the old key from the host and from your computer:
+
+```bash
+vendor/bin/active-drupal rotate-key --remove-old
+```
+
+The command says so when the host still accepts the old key, for example because it was added in the hosting panel. Remove it there, then run the command again. If the key may be in the wrong hands, do not wait between the two steps.
 
 ## Known limits
 

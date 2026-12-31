@@ -25,7 +25,7 @@ use Symfony\Component\Process\Process;
 #[AsCommand(name: 'setup', description: 'Connect the hosting account and the GitHub repository: domain, deploy key, repository secrets')]
 final class SetupCommand extends BaseCommand
 {
-    private const LOCAL_SETTINGS = '.ddev/active-drupal.local.env';
+    public const LOCAL_SETTINGS = '.ddev/active-drupal.local.env';
 
     /** @var (\Closure(string, string): Active24Api)|null makes the API client; tests replace it */
     public static ?\Closure $apiFactory = null;
@@ -76,14 +76,19 @@ final class SetupCommand extends BaseCommand
         $io->section('SSH');
         [$user, $host, $port] = $this->sshAccess($config, $io, $input);
         $home = rtrim((string) getenv('HOME'), '/');
-        $keyFile = $home . '/.ssh/' . $config->project . '_deploy_ed25519';
-        if (is_file($keyFile)) {
+        $keyFile = $home . '/.ssh/' . $config->project . '_deploy_rsa';
+        $oldKeyFile = $home . '/.ssh/' . $config->project . '_deploy_ed25519';
+        if (!is_file($keyFile) && is_file($oldKeyFile)) {
+            $keyFile = $oldKeyFile;
+            $io->writeln("The deploy key exists: $keyFile");
+            $io->writeln('It is an Ed25519 key, which NIST disallows after 2027. Replace it with "vendor/bin/active-drupal rotate-key".');
+        } elseif (is_file($keyFile)) {
             $io->writeln("The deploy key exists: $keyFile");
         } else {
             if (!is_dir($home . '/.ssh')) {
                 mkdir($home . '/.ssh', 0700, true);
             }
-            $shell->mustRun(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', $config->project . ' deploy key', '-f', $keyFile]);
+            $shell->mustRun(self::makeKey($config->project, $keyFile));
             $io->writeln("Made a deploy key: $keyFile");
         }
         $knownHosts = $this->hostKeys($shell, $host, $port, $home . '/.config/active-drupal/' . $config->project, $io, $input);
@@ -212,6 +217,25 @@ final class SetupCommand extends BaseCommand
             }
             $value = trim((string) $io->ask('SSH access, e.g. "ssh user@host -p PORT"'));
         }
+
+        return self::parseSshAccess($value);
+    }
+
+    /**
+     * RSA, because NIST disallows Ed25519 and P-256 after 2027 and hosts with an older OpenSSH take no post-quantum keys.
+     *
+     * @return list<string> the command that makes a deploy key
+     */
+    public static function makeKey(string $project, string $file): array
+    {
+        return ['ssh-keygen', '-q', '-t', 'rsa', '-b', '4096', '-N', '', '-C', $project . ' deploy key', '-f', $file];
+    }
+
+    /**
+     * @return array{string, string, string} user, host and port
+     */
+    public static function parseSshAccess(string $value): array
+    {
         // The panel of Active24 shows a command to copy: ssh user@host -p12345
         $pattern = '/^(?:ssh\s+)?(?:-p\s*(?<before>\d{1,5})\s+)?(?<user>[A-Za-z0-9_][A-Za-z0-9_.-]*)@(?<host>[A-Za-z0-9][A-Za-z0-9.-]*)(?::(?<colon>\d{1,5})|\s+-p\s*(?<after>\d{1,5}))?$/D';
         if (preg_match($pattern, trim($value), $matches, PREG_UNMATCHED_AS_NULL) !== 1) {
@@ -400,17 +424,5 @@ final class SetupCommand extends BaseCommand
         }
 
         return $status >= 520 && $status <= 530 ? "Cloudflare cannot reach the hosting for https://$host (error $status)." : null;
-    }
-
-    private function agreed(SymfonyStyle $io, InputInterface $input, string $question): bool
-    {
-        if ($input->getOption('yes')) {
-            return true;
-        }
-        if (!$input->isInteractive()) {
-            throw new \RuntimeException($question . ' Repeat the command with --yes to agree.');
-        }
-
-        return $io->confirm($question, false);
     }
 }
