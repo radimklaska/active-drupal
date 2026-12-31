@@ -54,6 +54,18 @@ See [[Secrets and settings]] for where each secret is.
 - A copy of the backup encryption key outside the hosting.
 - Replacing the deploy key and the API key when someone who had access to them leaves.
 
+## The type of the deploy key
+
+`active-drupal setup` makes an RSA key of 4096 bits. NIST deprecated Ed25519 and P-256 on December 30, 2026 and disallows them after 2027; RSA of 2048 bits or more is acceptable through 2028, deprecated after that, and planned to be disallowed after 2032 ([the dates](https://csrc.nist.gov/projects/crypto-transitions)). Post-quantum keys are the goal, but the SSH server of the host has to support them first.
+
+Earlier versions made an Ed25519 key, and `setup` keeps using it as long as it is there. To replace it:
+
+1. Rename `~/.ssh/my-site_deploy_ed25519` and `~/.ssh/my-site_deploy_ed25519.pub`, for example by adding `.old`.
+2. Run `active-drupal setup` again. It makes the new key, lets it in on the host and stores it as `DEPLOY_SSH_KEY`.
+3. If `.ddev/active-drupal.local.env` names the old key, change `ACTIVE_DRUPAL_SSH_KEY` to the new one. `setup` does not change an existing file.
+4. Run a deploy or the watchdog to see that the new key works.
+5. Remove the old public key from the SSH keys in the hosting panel, or from `~/.ssh/authorized_keys` on the host, and delete the renamed files.
+
 ## Known limits
 
 - Environments are not isolated from each other. A vulnerable module on a preview site can reach the files of production. The protection in front of non-production sites lowers the odds of an outsider finding one; it does not change what a logged-in visitor of a preview can do.

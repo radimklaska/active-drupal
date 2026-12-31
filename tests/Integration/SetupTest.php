@@ -165,7 +165,7 @@ final class SetupTest extends TestCase
         self::assertSame(0, $code, $text);
         $settings = (string) file_get_contents($file);
         self::assertStringContainsString("ACTIVE_DRUPAL_SSH_HOST=host.example\nACTIVE_DRUPAL_SSH_USER=me\nACTIVE_DRUPAL_SSH_PORT=2222\n", $settings);
-        self::assertStringContainsString("/home/.ssh/my-site_deploy_ed25519'\n", $settings);
+        self::assertStringContainsString("/home/.ssh/my-site_deploy_rsa'\n", $settings);
         self::assertStringEndsWith("ACTIVE_DRUPAL_PROJECT_ROOT='active-drupal/my-site'\n", $settings);
 
         file_put_contents($file, 'mine');
@@ -179,8 +179,27 @@ final class SetupTest extends TestCase
         [$code, $text] = $this->setUpProject();
         self::assertSame(1, $code);
         self::assertStringContainsString('Add this public key', $text);
-        self::assertStringContainsString('ssh-ed25519 ', $text);
+        self::assertStringContainsString('ssh-rsa ', $text);
         self::assertSame([], glob($this->tempDir() . '/secrets/*'));
+    }
+
+    public function testKeepsAnEd25519KeyFromBeforeUntilItIsReplaced(): void
+    {
+        touch($this->tempDir() . '/key-allowed');
+        mkdir($this->tempDir() . '/home/.ssh', 0700);
+        $old = $this->tempDir() . '/home/.ssh/my-site_deploy_ed25519';
+        exec('ssh-keygen -q -t ed25519 -N "" -f ' . escapeshellarg($old), $output, $code);
+        self::assertSame(0, $code);
+        [$code, $text] = $this->setUpProject();
+        self::assertSame(0, $code, $text);
+        self::assertStringContainsString('It is an Ed25519 key', $text);
+        self::assertSame(file_get_contents($old), $this->secret('DEPLOY_SSH_KEY'));
+
+        rename($old, $old . '.old');
+        [$code, $text] = $this->setUpProject(['--yes' => true]);
+        self::assertSame(0, $code, $text);
+        self::assertStringNotContainsString('It is an Ed25519 key', $text);
+        self::assertSame(file_get_contents($this->tempDir() . '/home/.ssh/my-site_deploy_rsa'), $this->secret('DEPLOY_SSH_KEY'));
     }
 
     public function testNothingChangesWithoutAgreement(): void

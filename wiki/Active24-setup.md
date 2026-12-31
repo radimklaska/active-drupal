@@ -72,7 +72,7 @@ ssh -p PORT USER@HOST 'ls /usr/bin/php*'
 Make a key pair that is used for deploys of this project only:
 
 ```bash
-ssh-keygen -t ed25519 -N '' -C 'my-site deploy key' -f ~/.ssh/my-site_deploy
+ssh-keygen -t rsa -b 4096 -N '' -C 'my-site deploy key' -f ~/.ssh/my-site_deploy
 ```
 
 In the panel, open the SSH service of the account. It shows the SSH host, port and user name. Add the **public** half (`my-site_deploy.pub`) to the list of SSH keys.

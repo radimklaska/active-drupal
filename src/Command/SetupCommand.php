@@ -76,14 +76,20 @@ final class SetupCommand extends BaseCommand
         $io->section('SSH');
         [$user, $host, $port] = $this->sshAccess($config, $io, $input);
         $home = rtrim((string) getenv('HOME'), '/');
-        $keyFile = $home . '/.ssh/' . $config->project . '_deploy_ed25519';
-        if (is_file($keyFile)) {
+        // RSA, because NIST disallows Ed25519 and P-256 after 2027 and hosts with an older OpenSSH take no post-quantum keys.
+        $keyFile = $home . '/.ssh/' . $config->project . '_deploy_rsa';
+        $oldKeyFile = $home . '/.ssh/' . $config->project . '_deploy_ed25519';
+        if (!is_file($keyFile) && is_file($oldKeyFile)) {
+            $keyFile = $oldKeyFile;
+            $io->writeln("The deploy key exists: $keyFile");
+            $io->writeln('It is an Ed25519 key, which NIST disallows after 2027. The wiki page "Security" says how to replace it.');
+        } elseif (is_file($keyFile)) {
             $io->writeln("The deploy key exists: $keyFile");
         } else {
             if (!is_dir($home . '/.ssh')) {
                 mkdir($home . '/.ssh', 0700, true);
             }
-            $shell->mustRun(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', $config->project . ' deploy key', '-f', $keyFile]);
+            $shell->mustRun(['ssh-keygen', '-q', '-t', 'rsa', '-b', '4096', '-N', '', '-C', $config->project . ' deploy key', '-f', $keyFile]);
             $io->writeln("Made a deploy key: $keyFile");
         }
         $knownHosts = $this->hostKeys($shell, $host, $port, $home . '/.config/active-drupal/' . $config->project, $io, $input);

@@ -11,7 +11,7 @@
 #   ACTIVE_DRUPAL_SSH_HOST=shell.example.com
 #   ACTIVE_DRUPAL_SSH_USER=account
 #   ACTIVE_DRUPAL_SSH_PORT=22
-#   ACTIVE_DRUPAL_SSH_KEY=/home/me/.ssh/id_ed25519
+#   ACTIVE_DRUPAL_SSH_KEY=/home/me/.ssh/my-site_deploy_rsa
 #
 # The key is optional. With it, SSH offers the host only this one.
 
