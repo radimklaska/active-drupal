@@ -103,6 +103,8 @@ final class InitTest extends TestCase
         self::assertStringContainsString('starter.spec.ts does not count', $output);
         self::assertTrue(is_executable($project . '/.ddev/commands/host/pull-sanitized'));
         self::assertTrue(is_executable($project . '/.ddev/commands/host/dr'));
+        self::assertTrue(is_executable($project . '/.ddev/commands/host/preview'));
+        self::assertStringContainsString('domain="example.org"', (string) file_get_contents($project . '/.ddev/commands/host/preview'));
         self::assertStringContainsString('active-drupal/my-site}', (string) file_get_contents($project . '/.ddev/commands/host/dr'));
         self::assertFileDoesNotExist($project . '/gitignore');
         self::assertStringContainsString("/vendor/\n", (string) file_get_contents($project . '/.gitignore'));

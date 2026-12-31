@@ -91,6 +91,28 @@ Commands that can empty the database (`sql:drop`, `install`, `site:install`) are
 
 `dr` has no command that copies between sites, as `drush sql:sync` did. `ddev pull-sanitized` brings the data of production here without the personal data.
 
+## Opening the development site and the previews
+
+They ask for a user name and password. This opens them in your browser, already signed in:
+
+```bash
+ddev preview          # the development site and the preview of every open pull request
+ddev preview dev
+ddev preview 12       # only pr-12
+```
+
+The browser starts on Drupal's login page and remembers the password of each address until you quit it, so links in pull requests open without asking. Run the command again for a new preview.
+
+The password comes from `~/.config/active-drupal/<project>/preview-auth.txt`, which `active-drupal setup` writes. On another computer create the file yourself, readable only by you, with the `user:password` of the `PREVIEW_AUTH` secret. Listing the pull requests needs the `gh` tool, signed in.
+
+It uses the default browser. Name another one, or a profile, in `.ddev/active-drupal.local.env`:
+
+```
+ACTIVE_DRUPAL_BROWSER="google-chrome --profile-directory=Default"
+```
+
+It was tested with Chrome on Linux. Projects that had active-drupal before get the command with `vendor/bin/active-drupal init`.
+
 ## Drupal 12
 
 Drush 15 needs `chi-teck/drupal-code-generator`, which has no stable release for Drupal 12 yet (December 2026). Until it has one, a project with Drupal 12 has to allow the development version itself: `composer require -W drush/drush:^15.0 "chi-teck/drupal-code-generator:^4@dev"`.
