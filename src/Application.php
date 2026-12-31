@@ -26,6 +26,7 @@ final class Application extends ConsoleApplication
         $this->addCommands([
             new Command\InitCommand(),
             new Command\SetupCommand(),
+            new Command\RotateKeyCommand(),
             new Command\ReleasePlanCommand(),
             new Command\UpdatePackagesCommand(),
             new Command\HostSetupCommand(),
