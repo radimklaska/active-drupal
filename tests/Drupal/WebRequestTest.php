@@ -43,7 +43,8 @@ final class WebRequestTest extends TestCase
         $this->envDir = $this->tempDir() . '/active-drupal/demo/envs/' . $env['env'];
         $root = dirname(__DIR__, 2);
         $handover = (string) file_get_contents($root . '/assets/scaffold/index-handover.php');
-        // What a release's index.php looks like after scaffolding: the handover block, then the application.
+        // What a release's index.php looks like after scaffolding: the handover block, a line break from Composer,
+        // then the application.
         $application = <<<'PHP'
             <?php
             $app_root = __DIR__;
@@ -65,7 +66,7 @@ final class WebRequestTest extends TestCase
         foreach ([self::FIRST, self::SECOND] as $release) {
             $web = $this->envDir . '/releases/' . $release . '/web';
             mkdir($web . '/core', 0755, true);
-            file_put_contents($web . '/index.php', $handover . $application);
+            file_put_contents($web . '/index.php', $handover . "\n" . $application);
             // Drupal's application root is the web directory, whichever script answers.
             file_put_contents($web . '/core/install.php', str_replace('$app_root = __DIR__;', '$app_root = dirname(__DIR__);', $application));
         }
@@ -106,6 +107,13 @@ final class WebRequestTest extends TestCase
         preg_match('#^HTTP/\S+ (\d{3})#', $responseHeaders[0] ?? '', $matches);
 
         return ['status' => (int) ($matches[1] ?? 0), 'body' => $body, 'headers' => $responseHeaders];
+    }
+
+    public function testNothingIsSentBeforeTheResponse(): void
+    {
+        $this->serve(['protect' => null] + $this->environment('prod', 'production'));
+
+        self::assertStringStartsWith('{', $this->get('/index.php')['body']);
     }
 
     /**
