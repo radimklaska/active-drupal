@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+
+## Description: Open the development site and the previews of pull requests in the browser, signed in
+## Usage: preview [dev | pull request number] ...
+## Example: "ddev preview", "ddev preview dev", "ddev preview 12"
+
+# Without arguments it opens the development site and the preview of every open pull
+# request. The browser then remembers the user name and password of each until it is quit.
+#
+# They come from the file that "active-drupal setup" keeps on this computer, the same
+# "user:password" as in the PREVIEW_AUTH secret:
+#
+#   ~/.config/active-drupal/__PROJECT__/preview-auth.txt
+#
+# Another browser than the default one can be named in .ddev/active-drupal.local.env:
+#
+#   ACTIVE_DRUPAL_BROWSER="google-chrome --profile-directory=Default"
+
+set -euo pipefail
+
+domain="__DOMAIN__"
+login_file="$HOME/.config/active-drupal/__PROJECT__/preview-auth.txt"
+settings="${DDEV_APPROOT:-.}/.ddev/active-drupal.local.env"
+if [ -f "$settings" ]; then
+  # shellcheck source=/dev/null
+  . "$settings"
+fi
+
+names=()
+for name in "$@"; do
+  if [[ "$name" =~ ^[0-9]+$ ]]; then name="pr-$name"; fi
+  if [[ ! "$name" =~ ^(dev|pr-[0-9]+)$ ]]; then
+    echo "\"$name\" is no development site or preview. Use dev or the number of a pull request." >&2
+    exit 1
+  fi
+  names+=("$name")
+done
+if [ "${#names[@]}" -eq 0 ]; then
+  names=(dev)
+  # A release (dev into main) and pull requests from forks and Dependabot have no preview.
+  if numbers="$(cd "${DDEV_APPROOT:-.}" && gh pr list --limit 100 --json number,headRefName,isCrossRepository,author \
+    --jq '.[] | select(.headRefName != "dev" and (.isCrossRepository | not) and .author.login != "app/dependabot") | .number')"; then
+    for number in $numbers; do names+=("pr-$number"); done
+  else
+    echo "GitHub did not list the pull requests. Opening only the development site." >&2
+  fi
+fi
+
+if [ ! -f "$login_file" ]; then
+  echo "Create $login_file with the user:password of the PREVIEW_AUTH secret first, readable only by you." >&2
+  exit 1
+fi
+login="$(< "$login_file")"
+if [[ ! "$login" =~ ^[^:]+:.+$ ]]; then
+  echo "$login_file must look like user:password." >&2
+  exit 1
+fi
+
+# Writes a text so that it can stand in an address.
+encode() {
+  local LC_ALL=C text="$1" i character
+  for ((i = 0; i < ${#text}; i++)); do
+    character="${text:i:1}"
+    case "$character" in
+      [a-zA-Z0-9._~-]) printf '%s' "$character" ;;
+      *) printf '%%%02X' "$(($(printf '%d' "'$character") & 255))" ;;
+    esac
+  done
+}
+
+# The browser gets the password through private files, not as an argument: every user of
+# the computer can see those.
+umask 077
+pages="$(mktemp -d "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/preview.XXXXXX")"
+trap 'rm -rf "$pages"' EXIT
+credentials="$(encode "${login%%:*}"):$(encode "${login#*:}")"
+files=()
+for name in "${names[@]}"; do
+  # While the password is in the address of a page, its scripts cannot load anything.
+  # Drupal redirects /user to an address without it, so start there.
+  printf '<!doctype html><title>%s</title><script>location.replace("https://%s@%s.%s/user")</script>\n' \
+    "$name" "$credentials" "$name" "$domain" > "$pages/$name.html"
+  files+=("$pages/$name.html")
+  echo "Opening https://$name.$domain"
+done
+
+if [ -n "${ACTIVE_DRUPAL_BROWSER:-}" ]; then
+  read -ra browser <<< "$ACTIVE_DRUPAL_BROWSER"
+  "${browser[@]}" "${files[@]}" > /dev/null 2>&1 &
+else
+  open=xdg-open
+  if [ "$(uname)" = Darwin ]; then open=open; fi
+  for file in "${files[@]}"; do "$open" "$file" > /dev/null 2>&1 & done
+fi
+# The files are deleted at the end. Give the browser time to start and read them.
+sleep "${ACTIVE_DRUPAL_PREVIEW_WAIT:-8}"

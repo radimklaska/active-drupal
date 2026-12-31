@@ -30,7 +30,7 @@ The web installer (`core/install.php`) is blocked in every environment. Sites ar
 
 ## Protection of non-production sites
 
-Development and preview sites ask for a user name and password with HTTP Basic authentication, before Drupal starts. The credentials come from the `PREVIEW_AUTH` repository secret, in the form `user:password`, and are the same for all of them. They are not a Drupal account.
+Development and preview sites ask for a user name and password with HTTP Basic authentication, before Drupal starts. The credentials come from the `PREVIEW_AUTH` repository secret, in the form `user:password`, and are the same for all of them. They are not a Drupal account. `ddev preview` opens these sites without typing them, see [[Local development]].
 
 To turn the protection off, set `protect.enabled: false`.
 

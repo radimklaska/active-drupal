@@ -29,6 +29,7 @@ With DDEV, put `ddev` in front of `composer` and run the `init` command with `dd
 | `.github/workflows/watchdog.yml` | A daily health check. |
 | `.github/workflows/notifications.yml` | Messages to Slack and Discord. |
 | `.ddev/commands/host/dr` | Runs `dr` here or, with `@dev`, `@prod` or `@pr-12` in front, on that environment. See [[Local development]]. |
+| `.ddev/commands/host/preview` | Opens the development site and the previews in your browser, signed in. See [[Local development]]. |
 | `.ddev/commands/host/pull-sanitized` | Loads the sanitized copy of production into DDEV. |
 | `.gitignore` | Created, or completed with the lines a Drupal project needs. |
 
