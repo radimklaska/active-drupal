@@ -79,9 +79,22 @@ After the include, `$settings['active_drupal']` tells the project where it runs:
   'environment' => 'dev',              // prod, dev, pr-12, ...
   'type' => 'development',             // production, development or preview
   'release' => '20261222-093144-4debe78',
+  'version' => NULL,                   // in production the version tag, such as 'v1.4.2'
   'url' => 'https://dev.example.com',
 ]
 ```
+
+### Showing the version on the site
+
+`version` is the version tag of the live release, see [[Deployments]]. The tag depends on what the deploy changed, so it is made right after the release went live. The deploy workflow then writes it into the release and rebuilds the caches. Until then, and in every environment that is not production, it is `NULL`. After a rollback it is the version of the older release. For example in a theme:
+
+```php
+function mytheme_preprocess_page(array &$variables): void {
+  $variables['version'] = \Drupal\Core\Site\Settings::get('active_drupal')['version'] ?? NULL;
+}
+```
+
+Add the element that shows it to `visual.ignore` in `active-drupal.yml`, because it changes with every release. A cache in front of the site keeps pages without the version until they expire.
 
 ### Changing a setting for one environment
 

@@ -99,8 +99,10 @@ final class RunnerReleaseTest extends TestCase
     public function testVersion(array $tags, ?array $changes, int $major, string $expected): void
     {
         $this->github($tags);
-        [$code, $output] = $this->release(5, $changes, $major);
+        $outputs = $this->tempDir() . '/outputs';
+        [$code, $output] = $this->release(5, $changes, $major, ['GITHUB_OUTPUT' => $outputs]);
         self::assertSame(0, $code, $output);
+        self::assertSame("version=$expected\n", (string) file_get_contents($outputs));
         self::assertSame(self::commit(5), $this->stored('tags')[$expected] ?? null, $output);
         self::assertSame([$expected], array_keys($this->stored('releases')));
     }

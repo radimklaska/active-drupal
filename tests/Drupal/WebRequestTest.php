@@ -162,6 +162,18 @@ final class WebRequestTest extends TestCase
         self::assertEmpty(preg_grep('#^Location:#i', $unknown['headers']));
     }
 
+    public function testTheSiteKnowsItsVersion(): void
+    {
+        $this->serve($this->environment('prod', 'production'));
+        $version = fn (): mixed => json_decode($this->get('/', ['Host: example.com'])['body'], true)['settings']['active_drupal']['version'];
+
+        self::assertNull($version());
+        file_put_contents($this->envDir . '/releases/' . self::FIRST . '/.release.json', '{"release": "x", "version": "v1.4.2"}');
+        self::assertSame('v1.4.2', $version());
+        file_put_contents($this->envDir . '/releases/' . self::FIRST . '/.release.json', 'broken');
+        self::assertNull($version());
+    }
+
     public function testASiteKnownWithWwwGetsVisitorsOfTheBareName(): void
     {
         $this->serve(['hosts' => ['www.example.com'], 'url' => 'https://www.example.com'] + $this->environment('prod', 'production'));
@@ -205,7 +217,7 @@ final class WebRequestTest extends TestCase
         self::assertTrue($page['settings']['reverse_proxy']);
         self::assertSame(10, $page['settings']['reverse_proxy_trusted_headers']);
         self::assertArrayNotHasKey('config_readonly', $page['settings']);
-        self::assertSame(['environment' => 'dev', 'type' => 'development', 'release' => self::FIRST, 'url' => 'https://dev.example.com'], $page['settings']['active_drupal']);
+        self::assertSame(['environment' => 'dev', 'type' => 'development', 'release' => self::FIRST, 'version' => null, 'url' => 'https://dev.example.com'], $page['settings']['active_drupal']);
         self::assertTrue($page['config']['config_split.config_split.nonprod']['status']);
         self::assertFalse($page['config']['config_split.config_split.prod']['status']);
         self::assertSame('https://example.com', $page['config']['stage_file_proxy.settings']['origin']);

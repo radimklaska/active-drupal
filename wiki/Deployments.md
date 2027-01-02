@@ -35,6 +35,7 @@ Each deploy that goes live in production gets a version: a tag such as `v1.4.2` 
 
 - The host compares the database right before and right after `dr deploy`, so the number follows what really happened and not what the files suggest. Configuration counts because Drupal keeps the active configuration in the database, where a rollback of the code leaves it as it is.
 - The first version is `v1.0.0`. Versions continue from the highest tag of the form `v1.2.3`.
+- The site can show its version, see "Showing the version on the site" in [[Secrets and settings]].
 - Deploying the same commit again makes no new version, and neither does a rollback. The *Deployments* page shows what is live at the moment.
 - When it is not known what a deploy changed, it counts as a change of the database. That is so for the first deploy of an environment and when the project still has an older active-drupal in its `composer.lock`.
 
