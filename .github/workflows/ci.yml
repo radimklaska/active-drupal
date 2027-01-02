@@ -67,6 +67,10 @@ on:
         description: Added to the names of the artifacts. A run that calls this workflow more than once needs a different one each time.
         type: string
         default: ''
+      runner:
+        description: Label of the runner for the job that tests the site. A self-hosted one needs what the wiki page Configuration lists, and only private repositories should use one.
+        type: string
+        default: ubuntu-latest
       toolkit-ref:
         description: Branch, tag or commit of radimklaska/active-drupal to use. Use the ref you call this workflow with.
         type: string
@@ -223,7 +227,7 @@ jobs:
     needs: development
     # The development site is a help, not a condition: without it a freshly installed site is tested.
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     permissions:
       contents: read
