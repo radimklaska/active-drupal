@@ -11,6 +11,7 @@ use ActiveDrupal\Drupal\Dr;
 use ActiveDrupal\Host\Layout;
 use ActiveDrupal\Host\Lock;
 use ActiveDrupal\Host\ReleaseId;
+use Symfony\Component\Filesystem\Filesystem;
 
 /**
  * Puts an uploaded release live, and takes it back when that goes wrong.
@@ -225,6 +226,39 @@ final class Deployer
             $context->step(sprintf('"%s" is serving release %s', $env, $target));
 
             return $target;
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Writes the version of a release into it. The version follows from what the deploy changed, so
+     * it exists only when the release is live already. In the release, and not in the database, it
+     * stays right after a rollback.
+     */
+    public function setVersion(string $env, string $release, string $version): void
+    {
+        if (preg_match('/^v\d{1,6}\.\d{1,6}\.\d{1,6}$/D', $version) !== 1) {
+            throw new \RuntimeException('A version looks like v1.4.2.');
+        }
+        $context = $this->context;
+        $layout = $context->layout();
+        $file = $layout->releaseDir($env, ReleaseId::assertValid($release)) . '/.release.json';
+        $lock = Lock::acquire($layout->lockFile($env), 900, 'version ' . $version);
+        try {
+            if (!is_dir(dirname($file))) {
+                throw new \RuntimeException(sprintf('Release %s is not on the host any more.', $release));
+            }
+            $info = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+            $info = ['version' => $version] + (is_array($info) ? $info : ['release' => $release]);
+            // Replaced, not changed: releases share unchanged files as hard links.
+            (new Filesystem())->dumpFile($file, json_encode($info, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+            if ($context->releases()->current($env) === $release) {
+                $config = $context->configFor($env);
+                // Pages were cached without the version since the release went live.
+                $context->dr($config)->mustRun($layout->releaseDir($env, $release), $layout->envFile($env), $config->environment($env)->url(), ['cache:rebuild']);
+            }
+            $context->step(sprintf('Release %s is %s', $release, $version));
         } finally {
             $lock->release();
         }

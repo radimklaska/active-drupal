@@ -19,6 +19,7 @@
  *
  * After the include, $settings['active_drupal'] tells the project where it
  * runs: ['environment' => 'dev', 'type' => 'development', 'release' => '...'].
+ * In production 'version' is the version tag of the release, such as 'v1.4.2'.
  * Anything set here can be overridden below the include.
  */
 
@@ -200,10 +201,15 @@
     }
   }
 
+  // The version is written into the release once its tag exists, shortly after it went live.
+  $info = is_file($release . '/.release.json') ? json_decode((string) file_get_contents($release . '/.release.json'), TRUE) : NULL;
+  $version = is_array($info) ? ($info['version'] ?? NULL) : NULL;
+
   $settings['active_drupal'] = [
     'environment' => (string) ($env['env'] ?? ''),
     'type' => $type,
     'release' => basename($release),
+    'version' => is_string($version) ? $version : NULL,
     'url' => $env['url'] ?? NULL,
   ];
 })($app_root, $settings, $databases, $config);

@@ -98,6 +98,33 @@ final class OperationsTest extends TestCase
         self::assertSame($first, basename((string) readlink($sandbox->layout->currentLink('dev'))));
     }
 
+    public function testVersionIsWrittenIntoTheReleaseAndStaysThereOnRollback(): void
+    {
+        [$sandbox, [$first, $second]] = $this->deployedTwice();
+        $live = $sandbox->layout->releaseDir('dev', $second);
+        $file = $live . '/.release.json';
+        file_put_contents($file, '{"release": "' . $second . '", "commit": "abc"}');
+        // The next release may share the file as a hard link.
+        link($file, $this->tempDir() . '/shared.json');
+        $rebuilds = static fn (): int => count(array_keys($sandbox->drCommands(), 'dev:cache:rebuild', true));
+        $before = $rebuilds();
+        $set = static fn (string $release, string $version): int => $sandbox->run($live, ['command' => 'release:version', 'environment' => 'dev', 'release' => $release, 'version' => $version]);
+
+        self::assertSame(0, $set($second, 'v1.4.2'), $sandbox->lastOutput);
+        self::assertEquals(['release' => $second, 'commit' => 'abc', 'version' => 'v1.4.2'], json_decode((string) file_get_contents($file), true));
+        self::assertStringNotContainsString('v1.4.2', (string) file_get_contents($this->tempDir() . '/shared.json'));
+        self::assertSame($before + 1, $rebuilds());
+
+        // A release that is not live gets its version, and the site is left alone.
+        self::assertSame(0, $set($first, 'v1.4.1'), $sandbox->lastOutput);
+        self::assertStringContainsString('v1.4.1', (string) file_get_contents($sandbox->layout->releaseDir('dev', $first) . '/.release.json'));
+        self::assertSame($before + 1, $rebuilds());
+
+        self::assertSame(1, $set($second, '<b>1</b>'));
+        self::assertSame(1, $set('20200101-000000-abcdef0', 'v1.0.0'));
+        self::assertDirectoryDoesNotExist($sandbox->layout->releaseDir('dev', '20200101-000000-abcdef0'));
+    }
+
     public function testDestroyRemovesTheEnvironmentAndItsRoute(): void
     {
         [$sandbox, [, $second]] = $this->deployedTwice();

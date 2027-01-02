@@ -28,6 +28,7 @@ final class Application extends ConsoleApplication
             new Command\SetupCommand(),
             new Command\RotateKeyCommand(),
             new Command\ReleasePlanCommand(),
+            new Command\ReleaseVersionCommand(),
             new Command\UpdatePackagesCommand(),
             new Command\HostSetupCommand(),
             new Command\EnvEnsureCommand(),

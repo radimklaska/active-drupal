@@ -125,6 +125,8 @@ for _ in 1 2 3; do
   sleep "${RETRY_SECONDS:-5}"
 done
 [ -n "$tag" ] || give_up 1
+# For runner-version.sh, which tells the site.
+output version "$tag"
 
 status=0
 page="$(api "$api/releases/tags/$tag" --jq .html_url)" || status=$?
