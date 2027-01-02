@@ -142,6 +142,23 @@ See [[Sanitized data]].
 |---|---|---|
 | `cron.drupal` | `'*/15 * * * *'` | When Drupal cron runs in production and development. `false` turns it off. |
 
+## Checks on your own machine
+
+The job that tests the site takes the most minutes of all. `.github/workflows/ci.yml` of the project can run it on a [self-hosted runner](https://docs.github.com/en/actions/concepts/runners/self-hosted-runners), here one with the label `my-runner`:
+
+```yaml
+    with:
+      runner: my-runner
+```
+
+The other jobs stay on GitHub's runners, also the one that holds the deploy key, and so do the checks of automatic updates.
+
+- **Only for private repositories.** In a public one, a pull request from anybody runs its code on your machine.
+- The job runs the code of the project, as a user that may do everything on that machine. Give it a virtual machine of its own.
+- It needs Linux on x64, Docker, `sudo` without a password, PHP 8.3 or newer with the extensions `xml`, `mbstring`, `curl` and `zip`, Composer, `git`, `curl`, `jq`, `unzip` and `openssl`. The browser is installed with Playwright, which has to support the distribution.
+- A GitHub runner is thrown away after each job, yours is not. Delete the DDEV projects between jobs, for example with a [script that runs before or after each job](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts).
+- While the machine is off, the checks wait for it.
+
 ## A complete example
 
 The file of the demo site: [active-drupal.yml](https://github.com/radimklaska/active-drupal-demo/blob/main/active-drupal.yml).
